@@ -1,0 +1,122 @@
+version: "3.8"
+
+# ═══════════════════════════════════════════════════════════════════════
+# Pulse — Master Docker Compose Orchestration
+# Purpose: Provision the complete infrastructure stack for the Pulse
+#          self-healing DevOps engine
+# ═══════════════════════════════════════════════════════════════════════
+
+services:
+
+  # ── Message Broker ──────────────────────────────────────────────────
+  # Redis receives published telemetry from the C++ agent and makes it
+  # available to Layer 2 subscribers via Pub/Sub.
+  redis:
+    image: redis:7-alpine
+    container_name: pulse-redis
+    ports:
+      - "6379:6379"                                   # Expose for local debugging
+    volumes:
+      - ./config/redis.conf:/usr/local/etc/redis/redis.conf:ro  # Custom config
+      - redis-data:/data                              # Volume mount (persistence disabled in config)
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]              # Returns PONG if healthy
+      interval: 5s                                    # Check every 5 seconds
+      timeout: 3s                                     # Fail if no response in 3s
+      retries: 5                                      # Mark unhealthy after 5 consecutive failures
+      start_period: 5s                                # Grace period on startup
+    labels:
+      com.pulse.role: infrastructure                  # Self-exclusion label
+      com.pulse.component: message-broker
+    restart: unless-stopped
+    networks:
+      - pulse-net
+
+  # ── Test Workload: Nginx Web Server ─────────────────────────────────
+  # Generates realistic CPU/memory/network telemetry patterns when
+  # receiving HTTP requests. Lightweight and well-understood.
+  test-web:
+    image: nginx:alpine
+    container_name: pulse-test-web
+    ports:
+      - "8080:80"                                     # Accessible for manual load testing
+    labels:
+      com.pulse.role: workload                        # NOT excluded — agent will monitor this
+      com.pulse.component: web-server
+    restart: unless-stopped
+    networks:
+      - pulse-net
+
+  # ── Test Workload: Flask Stress-Testable API ────────────────────────
+  # Custom Flask application with endpoints designed to generate
+  # controllable CPU spikes, memory leaks, and disk I/O.
+  test-api:
+    build:
+      context: ./test-workloads/api
+      dockerfile: Dockerfile
+    container_name: pulse-test-api
+    ports:
+      - "5000:5000"                                   # Flask default port
+    environment:
+      - FLASK_ENV=development
+      - PYTHONUNBUFFERED=1                            # Force immediate log output
+    labels:
+      com.pulse.role: workload
+      com.pulse.component: api-server
+    restart: unless-stopped
+    networks:
+      - pulse-net
+
+  # ── Pulse Telemetry Agent (C++) ─────────────────────────────────────
+  # The C++ telemetry agent built from ../agents directory.
+  # NOTE: This service will fail until Phase 2+ provides the agent code.
+  pulse-agent:
+    build:
+      context: ../agents
+      dockerfile: Dockerfile
+    container_name: pulse-agent
+    environment:
+      - PIPELINE_ID=dev-local                         # Required: identifies this pipeline
+      - REDIS_HOST=redis                              # Docker DNS resolves to redis container
+      - REDIS_PORT=6379
+      - POLL_INTERVAL_SEC=3                           # Scrape every 3 seconds
+      - DOCKER_SOCKET=/var/run/docker.sock
+      - EXCLUDE_CONTAINERS=pulse-agent,pulse-redis    # Don't monitor yourself or Redis
+      - LOG_LEVEL=info
+      - LOG_FORMAT=json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro  # Read-only Docker socket
+    depends_on:
+      redis:
+        condition: service_healthy                    # Wait for Redis PONG
+    labels:
+      com.pulse.role: infrastructure                  # Self-exclusion label
+      com.pulse.component: telemetry-agent
+    deploy:
+      resources:
+        limits:
+          memory: 32M                                 # Hard cap — agent MUST stay under this
+          cpus: "0.25"                                # Quarter of one CPU core max
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/pulse-agent-healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s                               # Agent needs a few seconds to initialize
+    restart: unless-stopped
+    networks:
+      - pulse-net
+
+# ── Network Definition ────────────────────────────────────────────────
+networks:
+  pulse-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16                       # Explicit subnet for predictable addressing
+
+# ── Volume Definitions ────────────────────────────────────────────────
+volumes:
+  redis-data:
+    driver: local

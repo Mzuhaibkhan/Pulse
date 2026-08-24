@@ -1,0 +1,48 @@
+version: "3.8"
+
+# ═══════════════════════════════════════════════════════════════════════
+# Pulse — Development Overrides
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# Purpose: Adds debugging tools, verbose logging, and relaxed resource
+#          limits for development and testing.
+# ═══════════════════════════════════════════════════════════════════════
+
+services:
+  redis:
+    ports:
+      - "6379:6379"                                   # Already exposed in base, but explicit here
+
+  # ── Redis Web UI for Visual Debugging ───────────────────────────────
+  # Access at http://localhost:8081 to inspect Pub/Sub channels,
+  # cooldown keys, and general Redis state.
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: pulse-redis-commander
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "8081:8081"                                   # Access at http://localhost:8081
+    depends_on:
+      - redis
+    labels:
+      com.pulse.role: infrastructure
+    networks:
+      - pulse-net
+
+  # ── Agent Development Overrides ─────────────────────────────────────
+  pulse-agent:
+    environment:
+      - LOG_LEVEL=debug                               # Verbose logging for development
+      - LOG_FORMAT=text                               # Human-readable logs instead of JSON
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../agents/src:/build/src:ro                   # Mount source for reference (not hot-reload — C++ needs recompile)
+    deploy:
+      resources:
+        limits:
+          memory: 128M                                # Relaxed limits for debug builds with sanitizers
+          cpus: "1.0"
+
+networks:
+  pulse-net:
+    external: true                                    # Use the network created by the base compose file
