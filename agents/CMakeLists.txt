@@ -15,5 +15,9 @@ FetchContent_MakeAvailable(json)
 
 include_directories(include)
 
-add_executable(pulse-agent src/test_docker_client.cpp src/docker_client.cpp)
+add_executable(pulse-agent
+    src/test_docker_client.cpp
+    src/docker_client.cpp
+    src/metric_parser.cpp
+)
 target_link_libraries(pulse-agent CURL::libcurl nlohmann_json::nlohmann_json)
