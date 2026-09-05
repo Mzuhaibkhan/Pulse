@@ -1,0 +1,275 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+
+/* ══════════════════════════════════════════════════════════════
+   Pulse Design System — Tailwind v4 Theme Configuration
+   All design tokens defined here via @theme
+   ══════════════════════════════════════════════════════════════ */
+
+@theme {
+  /* ── Pulse Color Palette (Catppuccin-inspired dark theme) ── */
+
+  /* Base backgrounds (darkest to lightest) */
+  --color-pulse-base:     #1a1a2e;   /* deepest background — body, page */
+  --color-pulse-surface:  #16213e;   /* card backgrounds — panels, containers */
+  --color-pulse-overlay:  #0f3460;   /* elevated surfaces — dropdowns, modals */
+
+  /* Brand accent */
+  --color-pulse-primary:  #e94560;   /* Pulse brand red — CTA, highlights */
+  --color-pulse-accent:   #533483;   /* purple accent — secondary highlights */
+
+  /* ML State colors (matching architecture diagram) */
+  --color-pulse-healthy:  #a6e3a1;   /* 🟢 green — state 0 (HEALTHY) */
+  --color-pulse-transient:#f9e2af;   /* 🟡 amber — state 1 (TRANSIENT_SPIKE) */
+  --color-pulse-danger:   #e94560;   /* 🔴 red   — state 2 (IMPENDING_CRASH) */
+
+  /* Text hierarchy */
+  --color-pulse-text:     #cdd6f4;   /* primary text — headings, values */
+  --color-pulse-subtext:  #a6adc8;   /* secondary text — labels, descriptions */
+  --color-pulse-muted:    #585b70;   /* muted/disabled — inactive elements */
+
+  /* Functional colors */
+  --color-pulse-blue:     #89b4fa;   /* info, links, memory charts */
+  --color-pulse-lavender: #cba6f7;   /* topology nodes, network charts */
+  --color-pulse-teal:     #94e2d5;   /* success actions, positive trends */
+
+  /* ── Typography ── */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+
+  /* ── Custom Animations ── */
+  --animate-pulse-glow:   pulseGlow 2s ease-in-out infinite;
+  --animate-slide-in:     slideIn 0.3s ease-out;
+  --animate-fade-in:      fadeIn 0.5s ease-out;
+  --animate-status-blink: statusBlink 1.5s ease-in-out infinite;
+  --animate-shimmer:      shimmer 2s ease-in-out infinite;
+
+  /* ── Keyframes ── */
+  @keyframes pulseGlow {
+    0%, 100% { box-shadow: 0 0 5px rgba(233, 69, 96, 0.3); }
+    50%       { box-shadow: 0 0 20px rgba(233, 69, 96, 0.6); }
+  }
+
+  @keyframes slideIn {
+    0%   { transform: translateX(-10px); opacity: 0; }
+    100% { transform: translateX(0); opacity: 1; }
+  }
+
+  @keyframes fadeIn {
+    0%   { opacity: 0; }
+    100% { opacity: 1; }
+  }
+
+  @keyframes statusBlink {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.4; }
+  }
+
+  @keyframes shimmer {
+    0%   { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+
+  /* ── Custom Box Shadows ── */
+  --shadow-glass:      0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  --shadow-card:       0 4px 16px 0 rgba(0, 0, 0, 0.25);
+  --shadow-glow-green: 0 0 12px rgba(166, 227, 161, 0.4);
+  --shadow-glow-amber: 0 0 12px rgba(249, 226, 175, 0.4);
+  --shadow-glow-red:   0 0 12px rgba(233, 69, 96, 0.4);
+
+  /* ── Spacing / sizing shortcuts ── */
+  --blur-glass: 12px;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   CSS Custom Properties (for React Flow & non-Tailwind usage)
+   ══════════════════════════════════════════════════════════════ */
+
+:root {
+  --pulse-base:     #1a1a2e;
+  --pulse-surface:  #16213e;
+  --pulse-overlay:  #0f3460;
+  --pulse-primary:  #e94560;
+  --pulse-healthy:  #a6e3a1;
+  --pulse-transient:#f9e2af;
+  --pulse-danger:   #e94560;
+  --pulse-text:     #cdd6f4;
+  --pulse-subtext:  #a6adc8;
+  --pulse-muted:    #585b70;
+  --pulse-blue:     #89b4fa;
+  --pulse-lavender: #cba6f7;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   Base Styles
+   ══════════════════════════════════════════════════════════════ */
+
+body {
+  background-color: var(--pulse-base);
+  color: var(--pulse-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* Custom scrollbar (WebKit) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background-color: var(--pulse-base);
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--pulse-muted);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--pulse-subtext);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   Reusable Component Utility Classes
+   ══════════════════════════════════════════════════════════════ */
+
+/* Glassmorphism card */
+.glass-card {
+  background-color: color-mix(in srgb, var(--pulse-surface) 80%, transparent);
+  backdrop-filter: blur(var(--blur-glass));
+  -webkit-backdrop-filter: blur(var(--blur-glass));
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-glass);
+}
+
+/* Status dot with glow */
+.status-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 9999px;
+  display: inline-block;
+}
+
+.status-dot-healthy {
+  background-color: var(--pulse-healthy);
+  box-shadow: var(--shadow-glow-green);
+}
+
+.status-dot-transient {
+  background-color: var(--pulse-transient);
+  box-shadow: var(--shadow-glow-amber);
+  animation: statusBlink 1.5s ease-in-out infinite;
+}
+
+.status-dot-danger {
+  background-color: var(--pulse-danger);
+  box-shadow: var(--shadow-glow-red);
+  animation: pulseGlow 2s ease-in-out infinite;
+}
+
+/* Pipeline card hover effect */
+.pipeline-card {
+  background-color: color-mix(in srgb, var(--pulse-surface) 80%, transparent);
+  backdrop-filter: blur(var(--blur-glass));
+  -webkit-backdrop-filter: blur(var(--blur-glass));
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-glass);
+  padding: 1.25rem;
+  cursor: pointer;
+  transition: all 0.3s ease-out;
+}
+
+.pipeline-card:hover {
+  border-color: rgba(233, 69, 96, 0.3);
+  box-shadow: var(--shadow-card);
+  transform: translateY(-2px);
+}
+
+/* Metric value display */
+.metric-value {
+  font-family: var(--font-mono);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+/* Tag/badge (environment label) */
+.env-tag {
+  padding: 0.125rem 0.625rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border: 1px solid transparent;
+}
+
+.env-tag-production {
+  background-color: rgba(233, 69, 96, 0.2);
+  color: var(--pulse-danger);
+  border-color: rgba(233, 69, 96, 0.3);
+}
+
+.env-tag-staging {
+  background-color: rgba(249, 226, 175, 0.2);
+  color: var(--pulse-transient);
+  border-color: rgba(249, 226, 175, 0.3);
+}
+
+.env-tag-development {
+  background-color: rgba(137, 180, 250, 0.2);
+  color: var(--pulse-blue);
+  border-color: rgba(137, 180, 250, 0.3);
+}
+
+/* Loading skeleton shimmer */
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--pulse-surface) 25%,
+    rgba(15, 52, 96, 0.3) 50%,
+    var(--pulse-surface) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 2s ease-in-out infinite;
+  border-radius: 0.5rem;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   React Flow Custom Styles
+   ══════════════════════════════════════════════════════════════ */
+
+.react-flow__node {
+  transition: all 0.3s ease;
+}
+
+.react-flow__node:hover {
+  filter: brightness(1.15);
+}
+
+.react-flow__edge-path {
+  stroke-width: 2;
+}
+
+.react-flow__minimap {
+  background-color: var(--pulse-base) !important;
+  border: 1px solid rgba(255, 255, 255, 0.05) !important;
+  border-radius: 8px;
+}
+
+.react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background-color: var(--pulse-surface) !important;
+  color: var(--pulse-text) !important;
+  border-color: rgba(255, 255, 255, 0.05) !important;
+}
+
+.react-flow__background {
+  background-color: var(--pulse-base);
+}
