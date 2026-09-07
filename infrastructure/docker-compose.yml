@@ -108,6 +108,79 @@ services:
     networks:
       - pulse-net
 
+  # ── TimescaleDB (PostgreSQL + Time-Series Extension) ─────────────
+  # Serves as both the time-series metrics store (hypertables) and
+  # the relational audit/registry store. TimescaleDB IS PostgreSQL.
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: pulse-timescaledb
+    environment:
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: pulse_secret
+      POSTGRES_DB: pulse_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+      - ./config/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulse -d pulse_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s                               # TimescaleDB takes longer to initialize
+    labels:
+      com.pulse.role: infrastructure
+      com.pulse.component: database
+    restart: unless-stopped
+    networks:
+      - pulse-net
+
+  # ── Pulse Backend (FastAPI Control Engine) ────────────────────────
+  # Layer 2: subscribes to Redis telemetry, runs ML inference,
+  # executes remediation, and exposes REST + WebSocket APIs.
+  pulse-backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: pulse-backend
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DATABASE_URL=postgresql+asyncpg://pulse:pulse_secret@timescaledb:5432/pulse_db
+      - DATABASE_URL_SYNC=postgresql://pulse:pulse_secret@timescaledb:5432/pulse_db
+      - MODEL_PATH=app/ml/models/devops_rf_model.pkl
+      - COOLDOWN_TTL_SECONDS=300
+      - PREDICTION_CONFIDENCE_THRESHOLD=0.7
+      - HOST=0.0.0.0
+      - PORT=8000
+      - LOG_LEVEL=info
+      - CORS_ORIGINS=["http://localhost:3000"]
+      - BATCH_INSERT_SIZE=10
+      - BATCH_INSERT_FLUSH_INTERVAL_SEC=1.0
+      - DATA_RETENTION_DAYS=30
+    ports:
+      - "8000:8000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock      # Write access for remediation commands
+    depends_on:
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    labels:
+      com.pulse.role: infrastructure
+      com.pulse.component: control-engine
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - pulse-net
+
 # ── Network Definition ────────────────────────────────────────────────
 networks:
   pulse-net:
@@ -116,7 +189,9 @@ networks:
       config:
         - subnet: 172.28.0.0/16                       # Explicit subnet for predictable addressing
 
-# ── Volume Definitions ────────────────────────────────────────────────
+# ── Volume Definitions ────────────────────────────────────────────
 volumes:
   redis-data:
+    driver: local
+  timescaledb_data:
     driver: local
