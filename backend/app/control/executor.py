@@ -1,0 +1,205 @@
+"""
+Pulse Control Engine — Docker Command Executor (with Input Sanitization)
+
+Executes remediation commands against Docker containers.
+
+SECURITY:
+  - Uses subprocess.run() with shell=False and list-based arguments
+    to prevent command injection.
+  - Validates container IDs against Docker's hex format.
+  - Validates pipeline IDs against an allow-list of safe characters.
+  - 30-second timeout on all commands to prevent hangs.
+
+Supported actions:
+  - RESTART:    docker restart <container_id>
+  - SCALE_UP:   (future scope — Docker Swarm / Compose scale)
+  - SCALE_DOWN: (future scope)
+"""
+
+import asyncio
+import re
+import logging
+from typing import Tuple
+from app.api.schemas import ActionType, PipelineConfig
+
+logger = logging.getLogger("pulse.control.executor")
+
+# Validation patterns
+CONTAINER_ID_PATTERN = re.compile(r"^[a-f0-9]{12,64}$")
+PIPELINE_ID_PATTERN  = re.compile(r"^[a-zA-Z0-9._-]+$")
+
+
+class ActionExecutor:
+    """Executes Docker remediation commands with input sanitization."""
+
+    def __init__(self):
+        self._total_executed: int = 0
+        self._total_failed: int = 0
+
+    def _validate_container_id(self, container_id: str) -> bool:
+        """Validate that container_id is a valid Docker container ID.
+
+        Docker container IDs are 64-character hex strings.
+        Short IDs are 12 characters. Both are accepted.
+        """
+        return bool(CONTAINER_ID_PATTERN.match(container_id))
+
+    def _validate_pipeline_id(self, pipeline_id: str) -> bool:
+        """Validate pipeline_id contains only safe characters.
+
+        Allows: alphanumeric, dash, underscore, dot.
+        """
+        return bool(PIPELINE_ID_PATTERN.match(pipeline_id))
+
+    def _build_command(
+        self,
+        action_type: ActionType,
+        container_id: str,
+        config: PipelineConfig,
+    ) -> list:
+        """Build Docker CLI command as a list (NOT a string).
+
+        Using list-based args with shell=False prevents shell injection.
+
+        Args:
+            action_type:  The remediation action to execute.
+            container_id: The target container's Docker ID.
+            config:       Pipeline config with Docker host/socket info.
+
+        Returns:
+            List of command arguments for subprocess.run().
+        """
+        # Determine Docker host flag
+        if config.socket_path and config.host in ("localhost", "127.0.0.1"):
+            host_flag = ["-H", f"unix://{config.socket_path}"]
+        else:
+            host_flag = ["-H", f"tcp://{config.host}:{config.port}"]
+
+        if action_type == ActionType.RESTART:
+            return ["docker"] + host_flag + ["restart", container_id]
+        elif action_type == ActionType.SCALE_UP:
+            # Future scope: Docker Compose/Swarm scale-up
+            return ["docker"] + host_flag + ["restart", container_id]
+        elif action_type == ActionType.SCALE_DOWN:
+            # Future scope: Docker Compose/Swarm scale-down
+            return ["docker"] + host_flag + ["stop", container_id]
+        else:
+            raise ValueError(f"Unsupported action type: {action_type}")
+
+    async def execute(
+        self,
+        action_type: ActionType,
+        container_id: str,
+        config: PipelineConfig,
+    ) -> Tuple[bool, str]:
+        """Execute a remediation action against a Docker container.
+
+        Steps:
+          1. Validate container_id format (hex, 12-64 chars)
+          2. Validate pipeline_id format (alphanumeric + safe chars)
+          3. Build command as list (shell=False)
+          4. Run via asyncio.create_subprocess_exec with 30s timeout
+          5. Return (success: bool, message: str)
+
+        Args:
+            action_type:  The action to perform (RESTART, SCALE_UP, SCALE_DOWN).
+            container_id: The Docker container ID to act upon.
+            config:       Pipeline config with Docker host routing info.
+
+        Returns:
+            Tuple of (success, message).
+            success=True  → command returned exit code 0
+            success=False → validation failed, command failed, or timeout
+        """
+        # ── Input Validation ──
+        if not self._validate_container_id(container_id):
+            msg = f"Invalid container ID format: {container_id[:20]}..."
+            logger.error(msg)
+            self._total_failed += 1
+            return (False, msg)
+
+        if not self._validate_pipeline_id(config.pipeline_id):
+            msg = f"Invalid pipeline ID format: {config.pipeline_id[:20]}..."
+            logger.error(msg)
+            self._total_failed += 1
+            return (False, msg)
+
+        # ── Build Command ──
+        try:
+            cmd = self._build_command(action_type, container_id, config)
+        except ValueError as e:
+            self._total_failed += 1
+            return (False, str(e))
+
+        logger.info(
+            f"Executing: {' '.join(cmd)} "
+            f"(pipeline={config.pipeline_id})"
+        )
+
+        # ── Execute with Timeout ──
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(),
+                timeout=30.0,  # 30-second hard timeout
+            )
+
+            if process.returncode == 0:
+                self._total_executed += 1
+                msg = (
+                    f"{action_type.value} succeeded on {container_id[:12]} "
+                    f"(pipeline={config.pipeline_id})"
+                )
+                logger.info(msg)
+                return (True, msg)
+            else:
+                self._total_failed += 1
+                error_output = stderr.decode().strip() or stdout.decode().strip()
+                msg = (
+                    f"{action_type.value} failed on {container_id[:12]}: "
+                    f"exit={process.returncode}, "
+                    f"error={error_output[:200]}"
+                )
+                logger.error(msg)
+                return (False, msg)
+
+        except asyncio.TimeoutError:
+            self._total_failed += 1
+            msg = (
+                f"{action_type.value} timed out (30s) on "
+                f"{container_id[:12]} (pipeline={config.pipeline_id})"
+            )
+            logger.error(msg)
+            # Kill the hanging process
+            try:
+                process.kill()
+            except Exception:
+                pass
+            return (False, msg)
+
+        except FileNotFoundError:
+            self._total_failed += 1
+            msg = "Docker CLI not found. Is Docker installed in the container?"
+            logger.error(msg)
+            return (False, msg)
+
+        except Exception as e:
+            self._total_failed += 1
+            msg = f"Unexpected executor error: {e}"
+            logger.error(msg)
+            return (False, msg)
+
+    def get_stats(self) -> dict:
+        """Return executor statistics for health monitoring."""
+        return {
+            "total_executed": self._total_executed,
+            "total_failed":   self._total_failed,
+        }
+
+
+# Singleton instance
+action_executor = ActionExecutor()
