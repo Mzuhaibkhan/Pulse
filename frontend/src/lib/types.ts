@@ -1,176 +1,149 @@
-// ══════════════════════════════════════════════════════════════
-// Pulse Dashboard — TypeScript Type Definitions
-// Single source of truth for all data shapes flowing through
-// the dashboard. Every WebSocket message, REST API response,
-// and client-side aggregation is typed here.
-// ══════════════════════════════════════════════════════════════
-
-// ── Health States (MUST match ML classifier output integers) ──
-
 /**
- * Numeric health state from the ML classifier.
- * These values MUST match the `system_state` column from the model.
+ * Pulse Dashboard — TypeScript Type Definitions
+ *
+ * Single source of truth for ALL data shapes flowing through the dashboard.
+ * Every WebSocket message, REST API response, and client-side state is typed here.
+ *
+ * CRITICAL: HealthState numeric values MUST match the ML classifier output.
+ * The backend sends integers; the frontend maps them to colors and labels.
  */
+
+// ── ML Health States ────────────────────────────────────────────────────────
+
 export enum HealthState {
-  HEALTHY = 0,          // Normal operating range — green
-  TRANSIENT_SPIKE = 1,  // High CPU, expected to recover naturally — amber
-  IMPENDING_CRASH = 2,  // Sustained exhaustion, failure within ~3 min — red
+  HEALTHY          = 0,  // Normal operating range — green
+  TRANSIENT_SPIKE  = 1,  // High CPU, recovers naturally — amber
+  IMPENDING_CRASH  = 2,  // Sustained exhaustion, failure within 3 min — red
 }
 
-export type HealthStateLabel = 'HEALTHY' | 'TRANSIENT_SPIKE' | 'IMPENDING_CRASH';
+// ── WebSocket Connection ─────────────────────────────────────────────────────
 
-// ── Metric Payload (from WebSocket "metric" message) ──
+export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
 
-/**
- * Raw metric values collected by the C++ agent from Docker cgroups/netlink.
- */
+// ── Backend Data Shapes (must match Layer 2 Pydantic schemas exactly) ────────
+
+/** Raw metric values from the C++ telemetry agent */
 export interface MetricData {
-  cpu_usage_pct: number;        // CPU utilization 0-100%
-  memory_usage_mb: number;      // Memory used in MB
-  memory_limit_mb: number;      // Container memory limit in MB
-  disk_read_bytes: number;      // Disk read bytes since last sample
-  disk_write_bytes: number;     // Disk write bytes since last sample
-  network_rx_bytes: number;     // Network bytes received since last sample
-  network_tx_bytes: number;     // Network bytes transmitted since last sample
-  tcp_connections: number;      // Active TCP connections
-  packet_drops: number;         // Network packet drops since last sample
+  cpu_usage_pct:    number;   // 0.0–100.0
+  memory_usage_mb:  number;   // Megabytes used
+  memory_limit_mb:  number;   // Container memory limit
+  memory_usage_pct: number;   // 0.0–100.0
+  disk_read_bytes:  number;
+  disk_write_bytes: number;
+  network_rx_bytes: number;
+  network_tx_bytes: number;
+  tcp_connections:  number;
+  packet_drops:     number;
+  pids_current:     number;
 }
 
-/**
- * WebSocket "metric" message — one per container per 3-second interval.
- */
+/** WebSocket "metric" message payload */
 export interface MetricPayload {
-  pipeline_id: string;          // Owning pipeline identifier
-  container_id: string;         // Docker container ID (full 64-char hex)
-  container_name: string;       // Human-readable container name
-  timestamp: string;            // ISO 8601 timestamp of collection
-  metrics: MetricData;          // Raw metric values
+  pipeline_id:    string;
+  container_id:   string;
+  container_name: string;
+  timestamp:      string;    // ISO 8601 UTC
+  metrics:        MetricData;
 }
 
-// ── Prediction Result (from WebSocket "prediction" message) ──
-
-/**
- * ML classifier output — health state prediction for a container.
- */
+/** WebSocket "prediction" message payload */
 export interface PredictionResult {
-  pipeline_id: string;
+  pipeline_id:  string;
   container_id: string;
-  container_name: string;
-  state: HealthState;                    // Predicted health state (0/1/2)
-  state_label: HealthStateLabel;         // Human-readable state name
-  confidence: number;                    // Classifier confidence 0.0–1.0
+  timestamp:    string;
+  state:        HealthState;
+  confidence:   number;      // 0.0–1.0 probability for the predicted class
   features: {
-    cpu_1m_avg: number;                  // 1-minute CPU moving average
-    cpu_5m_avg: number;                  // 5-minute CPU moving average
-    mem_30s_delta: number;               // Memory growth rate over 30s
-    net_rx_1m_std: number;               // Network Rx standard deviation over 1m
-    cpu_mem_ratio: number;               // CPU × memory ratio feature
+    cpu_1m_avg:    number;
+    cpu_5m_avg:    number;
+    mem_30s_delta: number;
+    net_rx_1m_std: number;
+    cpu_mem_ratio: number;
   };
 }
 
-// ── Action Event (from WebSocket "action" message) ──
-
-/**
- * Autonomous remediation action taken by the orchestrator.
- */
+/** WebSocket "action" message payload */
 export interface ActionEvent {
-  pipeline_id: string;
-  container_id: string;
-  container_name: string;
-  timestamp: string;                     // ISO 8601 timestamp
-  action_type: 'restart' | 'scale_up' | 'scale_down';
-  confidence: number;                    // ML confidence that triggered this action
-  prediction_state: HealthState;         // State that triggered this action
-  result: 'success' | 'failed' | 'suppressed';
-  error_message: string | null;          // Error details if result === 'failed'
-  cooldown_set: boolean;                 // Whether a cooldown was applied
-  cooldown_ttl_sec: number;              // Cooldown duration in seconds
+  pipeline_id:     string;
+  container_id:    string;
+  container_name:  string;
+  action_type:     string;   // e.g. "RESTART_CONTAINER", "SCALE_UP"
+  result:          string;   // "success" | "failed" | "suppressed" | "cooldown"
+  confidence:      number;
+  cooldown_ttl_sec: number;
+  timestamp:       string;
+  details?:        string;   // Optional human-readable result message
 }
 
-// ── WebSocket Message Envelope ──
-
-/**
- * Wrapper for all WebSocket messages from the Pulse backend.
- * The `type` field determines how to parse `data`.
- */
+/** Envelope wrapping all WebSocket messages from the backend */
 export interface WSMessage {
-  type: 'metric' | 'prediction' | 'action';
-  data: MetricPayload | PredictionResult | ActionEvent;
+  type:      'metric' | 'prediction' | 'action';
+  data:      MetricPayload | PredictionResult | ActionEvent;
   timestamp: string;
 }
 
-// ── Pipeline Registry (from REST API GET /api/pipelines) ──
+// ── REST API Shapes ──────────────────────────────────────────────────────────
 
-/**
- * Pipeline registration from the backend registry.
- */
+/** Pipeline registration — returned by GET /api/pipelines */
 export interface PipelineConfig {
-  pipeline_id: string;          // Unique pipeline identifier
-  display_name: string;         // Human-readable name for UI
-  environment: string;          // 'production' | 'staging' | 'development'
-  host: string;                 // Hostname/IP where the Docker daemon runs
-  port: number;                 // Docker daemon port
-  socket_path: string;          // Unix socket path (alternative to host:port)
-  is_active: boolean;           // Whether this pipeline is currently monitored
+  pipeline_id:   string;
+  display_name:  string;
+  environment:   'production' | 'staging' | 'development' | string;
+  host:          string;
+  port:          number;
+  active:        boolean;
+  created_at:    string;
 }
 
-// ── Client-Side State Aggregations ──
+// ── Client-Side Aggregation (computed state, not from backend) ───────────────
 
-/**
- * Single data point for time-series charts.
- * Extracted from MetricPayload and stored in a rolling buffer.
- */
+/** Single point in a time-series chart buffer */
 export interface MetricPoint {
-  timestamp: string;        // ISO 8601 timestamp
-  cpu: number;              // CPU utilization %
-  memory: number;           // Memory usage MB
-  network_rx: number;       // Network receive bytes
-  network_tx: number;       // Network transmit bytes
+  timestamp:  string;   // ISO 8601 — used as chart x-axis key
+  cpu:        number;   // cpu_usage_pct
+  memory:     number;   // memory_usage_mb
+  network_rx: number;   // network_rx_bytes
+  network_tx: number;   // network_tx_bytes
 }
 
-/**
- * Client-side container state — aggregates live data + history.
- */
+/** Per-container aggregated state maintained by Zustand */
 export interface ContainerState {
-  container_id: string;
-  container_name: string;
-  pipeline_id: string;
-  health: HealthState;              // Current ML-predicted health state
-  confidence: number;               // Current prediction confidence
-  last_metric: MetricData | null;   // Most recent raw metrics
-  last_updated: string;             // ISO timestamp of last update
-  metrics_history: MetricPoint[];   // Rolling buffer (last 200 points = ~10 min)
+  container_id:    string;
+  container_name:  string;
+  health:          HealthState;
+  confidence:      number;
+  last_metric:     MetricData | null;
+  last_updated:    string | null;            // ISO timestamp
+  metrics_history: MetricPoint[];            // Rolling buffer, max 200 points
 }
 
-/**
- * Client-side pipeline state — aggregates all containers.
- */
+/** Per-pipeline aggregated state maintained by Zustand */
 export interface PipelineState {
-  config: PipelineConfig;
-  containers: Map<string, ContainerState>;  // container_id → state
-  aggregate_health: HealthState;            // Worst-state-wins across all containers
-  container_count: number;
-  healthy_count: number;
-  transient_count: number;
-  danger_count: number;
+  config:            PipelineConfig;
+  containers:        Map<string, ContainerState>;   // container_id → state
+  aggregate_health:  HealthState;
+  container_count:   number;
+  healthy_count:     number;
+  transient_count:   number;
+  danger_count:      number;
 }
 
-// ── React Flow Node Data ──
-
-/**
- * Data payload for React Flow topology graph nodes.
- */
+/** Custom data payload for React Flow topology nodes */
 export interface TopologyNodeData {
-  label: string;
-  type: 'pipeline' | 'container';
-  health: HealthState;
-  environment?: string;          // Pipeline nodes only
-  container_count?: number;      // Pipeline nodes only
-  cpu?: number;                  // Container nodes only
-  memory?: number;               // Container nodes only
-  confidence?: number;           // Container nodes only
+  label:           string;
+  type:            'pipeline' | 'container';
+  health:          HealthState;
+  environment?:    string;        // pipeline nodes only
+  container_count?: number;       // pipeline nodes only
+  cpu?:            number;        // container nodes only
+  memory?:         number;        // container nodes only
+  confidence?:     number;        // container nodes only
 }
 
-// ── Connection Status ──
-
-export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
+/** Fleet-wide health aggregation for the header summary */
+export interface FleetHealth {
+  total:     number;
+  healthy:   number;
+  transient: number;
+  danger:    number;
+}
