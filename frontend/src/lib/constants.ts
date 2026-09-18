@@ -1,122 +1,117 @@
-// ══════════════════════════════════════════════════════════════
-// Pulse Dashboard — Constants & Configuration
-// Color maps, buffer sizes, chart config, URL constants
-// ══════════════════════════════════════════════════════════════
+/**
+ * Pulse Dashboard — Constants & Configuration
+ *
+ * Color maps, buffer sizes, and chart configuration used across all components.
+ * Import individual constants rather than the whole module to enable tree-shaking.
+ */
 
 import { HealthState } from './types';
 
-// ── WebSocket & API URLs ──
+// ── Rolling Buffer Configuration ─────────────────────────────────────────────
 
-export const WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000/ws';
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+/** Max metric points kept in memory per container: 200 × 3s = 10 minutes */
+export const MAX_METRIC_BUFFER_SIZE = 200;
 
-// ── Health State → Hex Color (for Recharts strokes, React Flow edges) ──
+/** Points visible in chart window: ~5 minutes */
+export const CHART_VISIBLE_POINTS = 100;
 
+/** Max action feed entries kept in memory */
+export const MAX_ACTIONS = 500;
+
+// ── ML State → Color Mappings ────────────────────────────────────────────────
+
+/**
+ * Hex colors for Recharts lines and React Flow edges.
+ * Matches the Pulse design token palette.
+ */
 export const STATE_COLORS: Record<HealthState, string> = {
-  [HealthState.HEALTHY]:         '#a6e3a1',  // green
-  [HealthState.TRANSIENT_SPIKE]: '#f9e2af',  // amber
-  [HealthState.IMPENDING_CRASH]: '#e94560',  // red
+  [HealthState.HEALTHY]:         '#a6e3a1',  // pulse-healthy  — green
+  [HealthState.TRANSIENT_SPIKE]: '#f9e2af',  // pulse-transient — amber
+  [HealthState.IMPENDING_CRASH]: '#e94560',  // pulse-danger    — red
 };
 
-// ── Health State → CSS Class (for background coloring) ──
-
+/**
+ * Tailwind background classes for state-colored elements.
+ * Used on badges, cards, and highlight borders.
+ */
 export const STATE_BG_CLASSES: Record<HealthState, string> = {
-  [HealthState.HEALTHY]:         'bg-green-400/10 text-green-400',
-  [HealthState.TRANSIENT_SPIKE]: 'bg-amber-300/10 text-amber-300',
-  [HealthState.IMPENDING_CRASH]: 'bg-rose-500/10 text-rose-500',
+  [HealthState.HEALTHY]:         'bg-pulse-healthy/20 text-pulse-healthy border-pulse-healthy/30',
+  [HealthState.TRANSIENT_SPIKE]: 'bg-pulse-transient/20 text-pulse-transient border-pulse-transient/30',
+  [HealthState.IMPENDING_CRASH]: 'bg-pulse-danger/20 text-pulse-danger border-pulse-danger/30',
 };
 
-// ── Health State → Status Dot CSS Class ──
-
+/**
+ * CSS class names (defined in globals.css) for status dots with glows.
+ * Used in FleetOverview cards, topology nodes, and StatusBadge.
+ */
 export const STATE_DOT_CLASSES: Record<HealthState, string> = {
-  [HealthState.HEALTHY]:         'status-dot-healthy',
-  [HealthState.TRANSIENT_SPIKE]: 'status-dot-transient',
-  [HealthState.IMPENDING_CRASH]: 'status-dot-danger',
+  [HealthState.HEALTHY]:         'status-dot status-dot-healthy',
+  [HealthState.TRANSIENT_SPIKE]: 'status-dot status-dot-transient',
+  [HealthState.IMPENDING_CRASH]: 'status-dot status-dot-danger',
 };
 
-// ── Health State → Human-Readable Label ──
-
+/**
+ * Human-readable labels for each health state.
+ * Displayed in badges, tooltips, and the action feed.
+ */
 export const STATE_LABELS: Record<HealthState, string> = {
   [HealthState.HEALTHY]:         'Healthy',
   [HealthState.TRANSIENT_SPIKE]: 'Transient Spike',
   [HealthState.IMPENDING_CRASH]: 'Impending Crash',
 };
 
-// ── Health State → Emoji Icon ──
-
+/** Emoji indicators for quick visual scanning in the header fleet summary */
 export const STATE_ICONS: Record<HealthState, string> = {
   [HealthState.HEALTHY]:         '🟢',
   [HealthState.TRANSIENT_SPIKE]: '🟡',
   [HealthState.IMPENDING_CRASH]: '🔴',
 };
 
-// ── Environment → Tag CSS Class ──
+// ── Environment Tag Colors ───────────────────────────────────────────────────
 
+/**
+ * Tailwind classes for pipeline environment badges.
+ * production = red (high stakes), staging = amber (caution), development = blue (safe)
+ */
 export const ENV_COLORS: Record<string, string> = {
-  production:  'env-tag-production',
-  staging:     'env-tag-staging',
-  development: 'env-tag-development',
+  production:  'bg-pulse-danger/15 text-pulse-danger border border-pulse-danger/30',
+  staging:     'bg-pulse-transient/15 text-pulse-transient border border-pulse-transient/30',
+  development: 'bg-pulse-blue/15 text-pulse-blue border border-pulse-blue/30',
 };
 
-// ── Action Result → CSS Classes ──
+// ── Action Result Colors ─────────────────────────────────────────────────────
 
+/**
+ * Tailwind left-border classes for action feed entries.
+ * Provides at-a-glance result status without reading the text.
+ */
 export const ACTION_RESULT_COLORS: Record<string, string> = {
-  success:    'border-l-4 border-l-green-400 bg-green-400/5',
-  failed:     'border-l-4 border-l-rose-500 bg-rose-500/5',
-  suppressed: 'border-l-4 border-l-amber-300 bg-amber-300/5',
+  success:    'border-l-4 border-pulse-healthy',
+  failed:     'border-l-4 border-pulse-danger',
+  suppressed: 'border-l-4 border-pulse-transient',
+  cooldown:   'border-l-4 border-pulse-muted',
 };
 
-export const ACTION_RESULT_LABELS: Record<string, string> = {
-  success:    'Success',
-  failed:     'Failed',
-  suppressed: 'Suppressed',
-};
-
-// ── Rolling Buffer Configuration ──
+// ── Chart Colors ─────────────────────────────────────────────────────────────
 
 /**
- * Maximum number of metric data points stored per container.
- * 200 points × 3s interval = 10 minutes of history.
+ * Hex colors for Recharts AreaChart/LineChart series.
+ * Color-coded by metric type for consistent identification.
  */
-export const MAX_METRIC_BUFFER_SIZE = 200;
-
-/**
- * Number of most-recent points rendered in the charts.
- * 100 points × 3s interval = ~5 minute visible window.
- */
-export const CHART_VISIBLE_POINTS = 100;
-
-/**
- * Maximum number of action events stored in the feed.
- */
-export const MAX_ACTIONS = 500;
-
-// ── Chart Colors ──
-
 export const CHART_COLORS = {
-  cpu:        '#e94560',    // Pulse brand red
-  memory:     '#89b4fa',    // Blue
-  network_rx: '#a6e3a1',    // Green
-  network_tx: '#cba6f7',    // Purple/lavender
-};
+  cpu:        '#e94560',   // Pulse brand red — CPU is the primary stress indicator
+  memory:     '#89b4fa',   // Blue — memory (calmer than CPU)
+  network_rx: '#a6e3a1',   // Green — inbound traffic
+  network_tx: '#cba6f7',   // Lavender — outbound traffic
+} as const;
 
-// ── Recharts dark tooltip styles ──
+// ── WebSocket Configuration ──────────────────────────────────────────────────
 
-export const CHART_TOOLTIP_STYLE = {
-  contentStyle: {
-    background: '#16213e',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: '8px',
-    color: '#cdd6f4',
-    fontSize: '12px',
-  },
-  labelStyle: { color: '#a6adc8' },
-};
+export const WS_URL =
+  process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:8000/ws';
 
-// ── Recharts axis styles ──
+export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api';
 
-export const CHART_AXIS_STYLE = {
-  stroke: '#585b70',
-  fontSize: 11,
-  tick: { fill: '#585b70' },
-};
+/** Maximum reconnect delay in ms (30 seconds) */
+export const WS_MAX_RETRY_DELAY_MS = 30_000;
