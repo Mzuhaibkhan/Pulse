@@ -16,6 +16,10 @@ export default function RootLayout({
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+          rel="stylesheet"
+        />
       </head>
       <body
         style={{
@@ -23,12 +27,26 @@ export default function RootLayout({
           minHeight: '100vh',
           backgroundColor: 'var(--pulse-base)',
           color: 'var(--pulse-text)',
+          fontFamily: 'var(--font-sans)',
+          WebkitFontSmoothing: 'antialiased',
         }}
       >
         {/*
           Sidebar and Header are rendered inside page.tsx (client component)
           because they require WebSocket state from the Zustand store.
-          This root layout stays as a Server Component.
+          This root layout stays as a Server Component for optimal performance.
+
+          Layout structure:
+          ┌────┬──────────────────────────────────────────┐
+          │    │              <Header>                    │
+          │ S  ├──────────────────────────────────────────┤
+          │ i  │                                          │
+          │ d  │              <main>                      │
+          │ e  │              {children}                  │
+          │ b  │                                          │
+          │ a  │                                          │
+          │ r  │                                          │
+          └────┴──────────────────────────────────────────┘
         */}
         {children}
       </body>
