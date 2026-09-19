@@ -1,117 +1,120 @@
 'use client';
 
-// ══════════════════════════════════════════════════════════════
-// Pulse Dashboard — WebSocket Connection Hook
-//
-// Manages the persistent WebSocket connection to the Pulse backend.
-// This is the ONLY data ingestion point — all telemetry, predictions,
-// and action events arrive through this single channel.
-//
-// Features:
-// - Auto-reconnect with exponential backoff (1s → 2s → 4s → ... → 30s max)
-// - Message type routing (metric, prediction, action)
-// - Connection state tracking for UI indicators
-// - Callback ref pattern to prevent unnecessary reconnects
-// - Graceful cleanup on unmount
-//
-// Architecture: All data is PUSHED from server to client.
-// Zero polling. Zero page refresh.
-// ══════════════════════════════════════════════════════════════
+/**
+ * Pulse Dashboard — WebSocket Connection Hook
+ *
+ * Manages the persistent WebSocket connection to the Pulse backend.
+ * This is the ONLY data ingestion point — all telemetry, predictions,
+ * and action events arrive through this single channel.
+ *
+ * Features:
+ *   - Exponential backoff reconnect: 1s → 2s → 4s → 8s → 16s → 30s (cap)
+ *   - Callback refs: stable references prevent reconnect on parent re-renders
+ *   - Guard against duplicate connections via readyState check
+ *   - Retry counter resets to 0 on each successful connection
+ *   - Manual connect/disconnect controls
+ */
 
-import { useEffect, useRef, useCallback, useState } from 'react';
-import { WSMessage, MetricPayload, PredictionResult, ActionEvent, ConnectionStatus } from '@/lib/types';
-import { WS_URL } from '@/lib/constants';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { MetricPayload, PredictionResult, ActionEvent, ConnectionStatus } from '@/lib/types';
+import { WS_URL, WS_MAX_RETRY_DELAY_MS } from '@/lib/constants';
+
+// ── Hook Interface ────────────────────────────────────────────────────────────
 
 interface UseWebSocketOptions {
-  /** Called for every incoming "metric" message */
-  onMetric?: (data: MetricPayload) => void;
-  /** Called for every incoming "prediction" message */
+  onMetric?:     (data: MetricPayload)    => void;
   onPrediction?: (data: PredictionResult) => void;
-  /** Called for every incoming "action" message */
-  onAction?: (data: ActionEvent) => void;
-  /** Auto-reconnect on disconnect (default: true) */
-  autoReconnect?: boolean;
-  /** Maximum reconnect attempts (default: unlimited) */
-  maxRetries?: number;
+  onAction?:     (data: ActionEvent)      => void;
+  autoReconnect?: boolean;   // default: true
+  maxRetries?:    number;    // default: Infinity
 }
 
 interface UseWebSocketReturn {
-  /** Current connection status */
-  status: ConnectionStatus;
-  /** Total messages received since connection established */
+  status:       ConnectionStatus;
   messageCount: number;
-  /** Convenience boolean — true when status === 'connected' */
-  isConnected: boolean;
-  /** Manually trigger a connection (normally called automatically on mount) */
-  connect: () => void;
-  /** Manually disconnect (disables auto-reconnect) */
-  disconnect: () => void;
+  connect:      () => void;
+  disconnect:   () => void;
+  isConnected:  boolean;
 }
 
-/**
- * Custom hook for managing the Pulse backend WebSocket connection.
- *
- * @example
- * ```tsx
- * const { status, messageCount, isConnected } = useWebSocket({
- *   onMetric: (data) => store.handleMetric(data),
- *   onPrediction: (data) => store.handlePrediction(data),
- *   onAction: (data) => store.handleAction(data),
- * });
- * ```
- */
+// ── Implementation ────────────────────────────────────────────────────────────
+
 export function useWebSocket(options: UseWebSocketOptions = {}): UseWebSocketReturn {
   const {
-    onMetric,
-    onPrediction,
-    onAction,
     autoReconnect = true,
-    maxRetries = Infinity,
+    maxRetries    = Infinity,
   } = options;
 
-  const [status, setStatus] = useState<ConnectionStatus>('disconnected');
+  const [status,       setStatus]       = useState<ConnectionStatus>('disconnected');
   const [messageCount, setMessageCount] = useState(0);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  // ── Refs — stable across re-renders ─────────────────────────────────────
+  const wsRef      = useRef<WebSocket | null>(null);
   const retriesRef = useRef(0);
-  const retryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const manualDisconnectRef = useRef(false);
+  const timerRef   = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unmountRef = useRef(false);
 
-  // Store callbacks in refs to avoid reconnection on callback reference changes.
-  // This is critical — without this, any parent re-render would cause reconnect.
-  const callbacksRef = useRef({ onMetric, onPrediction, onAction });
-  useEffect(() => {
-    callbacksRef.current = { onMetric, onPrediction, onAction };
+  /**
+   * Callback refs: store latest callbacks without causing WebSocket to reconnect.
+   * If we used the callbacks directly in the dependency array of useEffect,
+   * every time the parent component re-renders with a new inline function
+   * the WebSocket would disconnect and reconnect — not acceptable at 33 msgs/s.
+   */
+  const callbacksRef = useRef({
+    onMetric:     options.onMetric,
+    onPrediction: options.onPrediction,
+    onAction:     options.onAction,
   });
 
+  // Keep callbacks ref current on every render
+  useEffect(() => {
+    callbacksRef.current = {
+      onMetric:     options.onMetric,
+      onPrediction: options.onPrediction,
+      onAction:     options.onAction,
+    };
+  });
+
+  // ── Reconnection delay formula ───────────────────────────────────────────
+  const getRetryDelay = (attempt: number): number =>
+    Math.min(1000 * Math.pow(2, attempt), WS_MAX_RETRY_DELAY_MS);
+
+  // ── Core connect function ────────────────────────────────────────────────
   const connect = useCallback(() => {
-    // Guard against duplicate connections
+    // Guard: don't open a second connection if one is already OPEN or CONNECTING
     if (
-      wsRef.current?.readyState === WebSocket.OPEN ||
-      wsRef.current?.readyState === WebSocket.CONNECTING
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN ||
+       wsRef.current.readyState === WebSocket.CONNECTING)
     ) {
       return;
     }
 
-    manualDisconnectRef.current = false;
     setStatus('connecting');
-    console.log(`[WebSocket] Connecting to ${WS_URL}...`);
+    console.log(`[WebSocket] Connecting to ${WS_URL}... (attempt ${retriesRef.current + 1})`);
 
     const ws = new WebSocket(WS_URL);
     wsRef.current = ws;
 
     ws.onopen = () => {
-      console.log('[WebSocket] Connected ✅');
+      if (unmountRef.current) return;
+      retriesRef.current = 0;   // Reset backoff counter on successful connection
       setStatus('connected');
-      retriesRef.current = 0; // Reset backoff counter on successful connect
+      console.log('[WebSocket] Connected ✅');
     };
 
     ws.onmessage = (event: MessageEvent) => {
-      try {
-        const message = JSON.parse(event.data) as WSMessage;
-        setMessageCount((prev) => prev + 1);
+      if (unmountRef.current) return;
 
-        // Route message to appropriate handler based on type field
+      setMessageCount(c => c + 1);
+
+      try {
+        const message = JSON.parse(event.data as string) as {
+          type: string;
+          data: MetricPayload | PredictionResult | ActionEvent;
+        };
+
+        // Route by message type — ONLY data ingestion path in the entire app
         switch (message.type) {
           case 'metric':
             callbacksRef.current.onMetric?.(message.data as MetricPayload);
@@ -123,59 +126,62 @@ export function useWebSocket(options: UseWebSocketOptions = {}): UseWebSocketRet
             callbacksRef.current.onAction?.(message.data as ActionEvent);
             break;
           default:
-            console.warn('[WebSocket] Unknown message type:', (message as WSMessage).type);
+            console.warn('[WebSocket] Unknown message type:', message.type);
         }
       } catch (err) {
+        // JSON parse errors should NEVER crash the app — just log and continue
         console.error('[WebSocket] Failed to parse message:', err, event.data);
       }
     };
 
-    ws.onerror = (err) => {
-      console.error('[WebSocket] Error:', err);
-      setStatus('error');
-    };
-
     ws.onclose = (event: CloseEvent) => {
-      console.log(`[WebSocket] Disconnected (code=${event.code}, reason=${event.reason})`);
+      if (unmountRef.current) return;
       setStatus('disconnected');
-      wsRef.current = null;
+      console.log(`[WebSocket] Disconnected (code=${event.code}, clean=${event.wasClean})`);
 
-      // Skip reconnect if user manually disconnected
-      if (manualDisconnectRef.current) return;
-
-      // Auto-reconnect with exponential backoff
+      // Schedule reconnect with exponential backoff
       if (autoReconnect && retriesRef.current < maxRetries) {
-        // Exponential backoff: min(1s × 2^attempt, 30s)
-        const delay = Math.min(1000 * Math.pow(2, retriesRef.current), 30_000);
-        console.log(
-          `[WebSocket] Reconnecting in ${delay / 1000}s... ` +
-          `(attempt ${retriesRef.current + 1})`
-        );
+        const delay = getRetryDelay(retriesRef.current);
         retriesRef.current += 1;
-        retryTimeoutRef.current = setTimeout(connect, delay);
+        console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${retriesRef.current})...`);
+        timerRef.current = setTimeout(() => {
+          if (!unmountRef.current) connect();
+        }, delay);
       }
     };
-  }, [autoReconnect, maxRetries]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    ws.onerror = () => {
+      if (unmountRef.current) return;
+      setStatus('error');
+      console.error('[WebSocket] Connection error');
+      // onclose will fire after onerror — reconnect logic lives there
+    };
+  }, [autoReconnect, maxRetries]); // Stable: options that change reconnect behavior
+
+  // ── Manual disconnect ────────────────────────────────────────────────────
   const disconnect = useCallback(() => {
-    manualDisconnectRef.current = true;
-    if (retryTimeoutRef.current) {
-      clearTimeout(retryTimeoutRef.current);
-      retryTimeoutRef.current = null;
+    // Cancel any pending reconnect timer
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
     if (wsRef.current) {
-      wsRef.current.close(1000, 'Client disconnected');
+      wsRef.current.close(1000, 'Manual disconnect');
       wsRef.current = null;
     }
     setStatus('disconnected');
+    retriesRef.current = 0;
   }, []);
 
-  // Auto-connect on mount, cleanup on unmount
+  // ── Lifecycle ────────────────────────────────────────────────────────────
   useEffect(() => {
+    unmountRef.current = false;
     connect();
+
     return () => {
-      manualDisconnectRef.current = true;
-      if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+      // Clean up on unmount — prevent state updates after component is gone
+      unmountRef.current = true;
+      if (timerRef.current) clearTimeout(timerRef.current);
       if (wsRef.current) wsRef.current.close(1000, 'Component unmounted');
     };
   }, [connect]);
@@ -183,8 +189,8 @@ export function useWebSocket(options: UseWebSocketOptions = {}): UseWebSocketRet
   return {
     status,
     messageCount,
-    isConnected: status === 'connected',
     connect,
     disconnect,
+    isConnected: status === 'connected',
   };
 }
