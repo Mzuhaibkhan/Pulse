@@ -1,138 +1,216 @@
 'use client';
 
-// ══════════════════════════════════════════════════════════════
-// Sidebar — Fixed icon sidebar with navigation items
-// ══════════════════════════════════════════════════════════════
+/**
+ * Pulse Dashboard — Fixed Icon Sidebar Navigation
+ *
+ * 64px-wide fixed sidebar with icon buttons for the 4 dashboard sections.
+ * Uses hash-based scroll navigation (#fleet, #topology, #charts, #actions)
+ * so all sections live on a single-page layout.
+ *
+ * Features:
+ *   - Active state detection via window.location.hash
+ *   - Hover tooltip with section label (right-anchored)
+ *   - Animated Pulse logo dot at the top
+ *   - z-50 positioning above all content
+ */
 
-import { usePathname } from 'next/navigation';
-import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { LayoutGrid, Network, BarChart3, ScrollText } from 'lucide-react';
 
-const NAV_ITEMS = [
-  { icon: LayoutGrid, label: 'Fleet',    href: '/#fleet',    id: 'nav-fleet' },
-  { icon: Network,    label: 'Topology', href: '/#topology', id: 'nav-topology' },
-  { icon: BarChart3,  label: 'Charts',   href: '/#charts',   id: 'nav-charts' },
-  { icon: ScrollText, label: 'Actions',  href: '/#actions',  id: 'nav-actions' },
+interface NavItem {
+  icon:    React.ReactNode;
+  label:   string;
+  href:    string;
+  anchor:  string;        // hash fragment without #
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    icon:   <LayoutGrid size={22} />,
+    label:  'Fleet',
+    href:   '#fleet',
+    anchor: 'fleet',
+  },
+  {
+    icon:   <Network size={22} />,
+    label:  'Topology',
+    href:   '#topology',
+    anchor: 'topology',
+  },
+  {
+    icon:   <BarChart3 size={22} />,
+    label:  'Charts',
+    href:   '#charts',
+    anchor: 'charts',
+  },
+  {
+    icon:   <ScrollText size={22} />,
+    label:  'Actions',
+    href:   '#actions',
+    anchor: 'actions',
+  },
 ];
 
 export default function Sidebar() {
-  const pathname = usePathname();
+  const [activeAnchor, setActiveAnchor] = useState('fleet');
+
+  // Update active state when hash changes (browser back/forward + link clicks)
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hash = window.location.hash.replace('#', '');
+      if (hash) setActiveAnchor(hash);
+    };
+
+    handleHashChange(); // Set initial state
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
 
   return (
-    <nav
-      id="sidebar"
+    <aside
       style={{
-        position: 'fixed',
-        left: 0,
-        top: 0,
-        height: '100vh',
-        width: '4rem',          /* 64px */
-        zIndex: 50,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        paddingTop: '1rem',
-        paddingBottom: '1rem',
-        gap: '0.5rem',
-        background: 'color-mix(in srgb, var(--pulse-surface) 80%, transparent)',
-        backdropFilter: 'blur(12px)',
+        position:        'fixed',
+        left:            0,
+        top:             0,
+        width:           '64px',
+        height:          '100vh',
+        zIndex:          50,
+        display:         'flex',
+        flexDirection:   'column',
+        alignItems:      'center',
+        paddingTop:      '1rem',
+        paddingBottom:   '1rem',
+        backgroundColor: 'color-mix(in srgb, var(--pulse-surface) 90%, transparent)',
+        backdropFilter:  'blur(12px)',
         WebkitBackdropFilter: 'blur(12px)',
-        borderRight: '1px solid rgba(255,255,255,0.05)',
-        boxShadow: '0 8px 32px 0 rgba(0,0,0,0.37)',
+        borderRight:     '1px solid rgba(255, 255, 255, 0.05)',
+        boxShadow:       'var(--shadow-glass)',
       }}
     >
-      {/* Logo / Brand mark */}
+      {/* ── Logo ── */}
       <div
         style={{
-          marginBottom: '1.5rem',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          position: 'relative',
+          marginBottom: '2rem',
+          display:      'flex',
+          flexDirection: 'column',
+          alignItems:   'center',
+          gap:          '4px',
         }}
       >
+        {/* Animated brand dot */}
         <div
+          className="status-dot status-dot-danger"
+          style={{ width: '14px', height: '14px' }}
+        />
+        <span
           style={{
-            width: '2rem',
-            height: '2rem',
-            borderRadius: '0.5rem',
-            backgroundColor: 'var(--pulse-primary)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            animation: 'pulseGlow 2s ease-in-out infinite',
+            fontSize:   '9px',
             fontWeight: 700,
-            fontSize: '1rem',
-            color: 'white',
+            letterSpacing: '0.15em',
+            color:      'var(--pulse-primary)',
+            textTransform: 'uppercase',
           }}
         >
-          P
-        </div>
+          PULSE
+        </span>
       </div>
 
-      {/* Navigation items */}
-      {NAV_ITEMS.map(({ icon: Icon, label, href, id }) => {
-        const isActive = pathname === '/' && href.startsWith('/#');
-        return (
-          <Link
-            key={id}
-            id={id}
-            href={href}
-            title={label}
-            style={{
-              position: 'relative',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: '2.5rem',
-              height: '2.5rem',
-              borderRadius: '0.5rem',
-              color: isActive ? 'var(--pulse-primary)' : 'var(--pulse-muted)',
-              backgroundColor: isActive ? 'rgba(233,69,96,0.1)' : 'transparent',
-              transition: 'all 0.2s ease',
-              textDecoration: 'none',
-            }}
-            onMouseEnter={(e) => {
-              const el = e.currentTarget as HTMLElement;
-              el.style.color = 'var(--pulse-text)';
-              el.style.backgroundColor = 'rgba(255,255,255,0.05)';
-              const tooltip = el.querySelector('[data-tooltip]') as HTMLElement;
-              if (tooltip) tooltip.style.opacity = '1';
-            }}
-            onMouseLeave={(e) => {
-              const el = e.currentTarget as HTMLElement;
-              el.style.color = isActive ? 'var(--pulse-primary)' : 'var(--pulse-muted)';
-              el.style.backgroundColor = isActive ? 'rgba(233,69,96,0.1)' : 'transparent';
-              const tooltip = el.querySelector('[data-tooltip]') as HTMLElement;
-              if (tooltip) tooltip.style.opacity = '0';
-            }}
-          >
-            <Icon size={20} strokeWidth={1.5} />
+      {/* ── Navigation Items ── */}
+      <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
+        {NAV_ITEMS.map((item) => {
+          const isActive = activeAnchor === item.anchor;
 
-            {/* Tooltip */}
+          return (
             <div
-              data-tooltip
-              style={{
-                position: 'absolute',
-                left: '3.5rem',
-                backgroundColor: 'var(--pulse-overlay)',
-                color: 'var(--pulse-text)',
-                padding: '0.25rem 0.625rem',
-                borderRadius: '0.375rem',
-                fontSize: '0.75rem',
-                fontWeight: 500,
-                whiteSpace: 'nowrap',
-                opacity: 0,
-                transition: 'opacity 0.15s ease',
-                pointerEvents: 'none',
-                border: '1px solid rgba(255,255,255,0.1)',
-              }}
+              key={item.anchor}
+              style={{ position: 'relative' }}
+              className="group"
             >
-              {label}
+              <a
+                href={item.href}
+                onClick={() => setActiveAnchor(item.anchor)}
+                style={{
+                  display:        'flex',
+                  alignItems:     'center',
+                  justifyContent: 'center',
+                  width:          '44px',
+                  height:         '44px',
+                  borderRadius:   '10px',
+                  transition:     'all 0.2s ease',
+                  color:   isActive ? 'var(--pulse-primary)' : 'var(--pulse-muted)',
+                  backgroundColor: isActive
+                    ? 'rgba(233, 69, 96, 0.12)'
+                    : 'transparent',
+                  border: isActive
+                    ? '1px solid rgba(233, 69, 96, 0.25)'
+                    : '1px solid transparent',
+                  textDecoration: 'none',
+                }}
+                onMouseEnter={(e) => {
+                  if (!isActive) {
+                    (e.currentTarget as HTMLAnchorElement).style.color = 'var(--pulse-text)';
+                    (e.currentTarget as HTMLAnchorElement).style.backgroundColor = 'rgba(255,255,255,0.05)';
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  if (!isActive) {
+                    (e.currentTarget as HTMLAnchorElement).style.color = 'var(--pulse-muted)';
+                    (e.currentTarget as HTMLAnchorElement).style.backgroundColor = 'transparent';
+                  }
+                }}
+                aria-label={item.label}
+                title={item.label}
+              >
+                {item.icon}
+              </a>
+
+              {/* Hover tooltip — appears to the right of the sidebar */}
+              <div
+                style={{
+                  position:       'absolute',
+                  left:           '52px',
+                  top:            '50%',
+                  transform:      'translateY(-50%)',
+                  backgroundColor: 'var(--pulse-overlay)',
+                  color:          'var(--pulse-text)',
+                  fontSize:       '12px',
+                  fontWeight:     500,
+                  padding:        '4px 10px',
+                  borderRadius:   '6px',
+                  whiteSpace:     'nowrap',
+                  pointerEvents:  'none',
+                  opacity:        0,
+                  transition:     'opacity 0.15s ease',
+                  border:         '1px solid rgba(255,255,255,0.08)',
+                  boxShadow:      'var(--shadow-card)',
+                  zIndex:         100,
+                }}
+                className="sidebar-tooltip"
+              >
+                {item.label}
+              </div>
             </div>
-          </Link>
-        );
-      })}
-    </nav>
+          );
+        })}
+      </nav>
+
+      {/* ── Bottom version badge ── */}
+      <div
+        style={{
+          fontSize:      '9px',
+          color:         'var(--pulse-muted)',
+          letterSpacing: '0.05em',
+          textAlign:     'center',
+          marginTop:     'auto',
+        }}
+      >
+        v1.0
+      </div>
+
+      {/* Tooltip hover CSS injected once */}
+      <style>{`
+        .group:hover .sidebar-tooltip { opacity: 1 !important; }
+      `}</style>
+    </aside>
   );
 }
