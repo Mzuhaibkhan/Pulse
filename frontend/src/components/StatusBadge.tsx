@@ -1,57 +1,85 @@
 'use client';
 
-// ══════════════════════════════════════════════════════════════
-// StatusBadge — Reusable health state badge with dot + label
-// ══════════════════════════════════════════════════════════════
+/**
+ * Pulse Dashboard — Health State Badge (Reusable)
+ *
+ * Displays a colored status dot + label + optional confidence percentage.
+ * Used in: FleetOverview cards, TopologyGraph nodes, PipelineDetail view.
+ *
+ * Props:
+ *   health      — HealthState enum value (0 | 1 | 2)
+ *   confidence  — 0.0–1.0 float, displayed as "94%" in muted text
+ *   size        — 'sm' | 'md' | 'lg' (controls dot and font sizes)
+ *   showLabel   — whether to render the text label (default: true)
+ */
 
 import { HealthState } from '@/lib/types';
 import { STATE_DOT_CLASSES, STATE_LABELS } from '@/lib/constants';
 
 interface StatusBadgeProps {
-  health: HealthState;
-  confidence?: number;        // 0.0–1.0 float shown as percentage
-  size?: 'sm' | 'md' | 'lg'; // default: 'md'
-  showLabel?: boolean;        // default: true
+  health:      HealthState;
+  confidence?: number;
+  size?:       'sm' | 'md' | 'lg';
+  showLabel?:  boolean;
 }
 
-const SIZE_MAP = {
-  sm: { dot: '0.5rem', fontSize: '0.7rem' },
-  md: { dot: '0.75rem', fontSize: '0.8rem' },
-  lg: { dot: '1rem', fontSize: '0.9rem' },
-};
+const SIZE_CONFIG = {
+  sm: { fontSize: '11px', dotStyle: { width: '8px',  height: '8px'  }, gap: '5px' },
+  md: { fontSize: '13px', dotStyle: { width: '10px', height: '10px' }, gap: '6px' },
+  lg: { fontSize: '15px', dotStyle: { width: '12px', height: '12px' }, gap: '7px' },
+} as const;
 
 export default function StatusBadge({
   health,
   confidence,
-  size = 'md',
+  size      = 'md',
   showLabel = true,
 }: StatusBadgeProps) {
+  const sizing   = SIZE_CONFIG[size];
   const dotClass = STATE_DOT_CLASSES[health];
-  const label = STATE_LABELS[health];
-  const { fontSize } = SIZE_MAP[size];
+  const label    = STATE_LABELS[health];
 
-  const colorMap: Record<HealthState, string> = {
-    [HealthState.HEALTHY]:         'var(--pulse-healthy)',
-    [HealthState.TRANSIENT_SPIKE]: 'var(--pulse-transient)',
-    [HealthState.IMPENDING_CRASH]: 'var(--pulse-danger)',
-  };
+  // Text color per state — matches the dot glow color
+  const labelColor =
+    health === HealthState.HEALTHY        ? 'var(--pulse-healthy)'  :
+    health === HealthState.TRANSIENT_SPIKE? 'var(--pulse-transient)' :
+                                            'var(--pulse-danger)';
 
   return (
     <div
       style={{
-        display: 'inline-flex',
+        display:    'flex',
         alignItems: 'center',
-        gap: '0.375rem',
+        gap:        sizing.gap,
       }}
     >
-      <span className={`status-dot ${dotClass}`} />
+      {/* Status dot (uses globals.css classes for glow + animation) */}
+      <span className={dotClass} style={sizing.dotStyle} />
+
+      {/* Label */}
       {showLabel && (
-        <span style={{ fontSize, fontWeight: 500, color: colorMap[health] }}>
+        <span
+          style={{
+            fontSize:   sizing.fontSize,
+            fontWeight: 600,
+            color:      labelColor,
+            lineHeight: 1,
+          }}
+        >
           {label}
         </span>
       )}
+
+      {/* Confidence percentage */}
       {confidence !== undefined && (
-        <span style={{ fontSize: '0.7rem', color: 'var(--pulse-muted)' }}>
+        <span
+          style={{
+            fontSize:   sizing.fontSize,
+            color:      'var(--pulse-muted)',
+            fontFamily: 'var(--font-mono)',
+            lineHeight: 1,
+          }}
+        >
           ({Math.round(confidence * 100)}%)
         </span>
       )}
