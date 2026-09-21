@@ -1,287 +1,157 @@
 'use client';
 
 /**
- * Phase 1 verification page — demonstrates the Pulse design system.
- * This will be replaced in Phase 4 with the full dashboard.
+ * Pulse Dashboard — Main Page (Phase 3 shell)
+ *
+ * Mounts the layout shell: Sidebar + Header + main content area.
+ * Initialises the WebSocket connection and pipes callbacks into Zustand.
+ * Also fetches pipeline configs from REST on first load.
+ *
+ * Phase 4 will replace the placeholder content with the 4 dashboard views.
  */
+
+import { useEffect }         from 'react';
+import Sidebar               from '@/components/Sidebar';
+import Header                from '@/components/Header';
+import { CardSkeleton }      from '@/components/LoadingSkeleton';
+import EmptyState            from '@/components/EmptyState';
+import { useWebSocket }      from '@/hooks/useWebSocket';
+import { useFleetStore }     from '@/stores/fleetStore';
+import { API_URL }           from '@/lib/constants';
+import { Server }            from 'lucide-react';
+
 export default function Home() {
+  const handleMetric     = useFleetStore((s) => s.handleMetric);
+  const handlePrediction = useFleetStore((s) => s.handlePrediction);
+  const handleAction     = useFleetStore((s) => s.handleAction);
+  const setPipelines     = useFleetStore((s) => s.setPipelines);
+  const pipelines        = useFleetStore((s) => s.pipelines);
+
+  // ── WebSocket connection ─────────────────────────────────────────────
+  const { status, messageCount } = useWebSocket({
+    onMetric:     handleMetric,
+    onPrediction: handlePrediction,
+    onAction:     handleAction,
+  });
+
+  // ── REST API: load pipeline configs on mount ─────────────────────────
+  useEffect(() => {
+    fetch(`${API_URL}/pipelines`)
+      .then((r) => r.json())
+      .then(setPipelines)
+      .catch((err) => console.warn('[API] Failed to load pipelines:', err));
+  }, [setPipelines]);
+
+  const hasPipelines = pipelines.size > 0;
+
   return (
-    <div
-      style={{
-        padding: '2rem',
-        minHeight: '100vh',
-        backgroundColor: 'var(--pulse-base)',
-        color: 'var(--pulse-text)',
-        fontFamily: 'Inter, system-ui, sans-serif',
-      }}
-    >
-      {/* Header */}
-      <div style={{ marginBottom: '2rem' }}>
-        <h1
-          style={{
-            fontSize: '2rem',
-            fontWeight: 700,
-            color: 'var(--pulse-text)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-          }}
-        >
-          <span
-            className="status-dot status-dot-danger"
-            style={{ width: '1rem', height: '1rem' }}
-          />
-          Pulse — DevOps Engine
-        </h1>
-        <p style={{ color: 'var(--pulse-subtext)', marginTop: '0.25rem' }}>
-          Phase 1: Design System Verification
-        </p>
-      </div>
+    <div style={{ display: 'flex', width: '100%', minHeight: '100vh' }}>
+      {/* Fixed 64px sidebar */}
+      <Sidebar />
 
-      {/* Color Palette */}
-      <section style={{ marginBottom: '2rem' }}>
-        <h2
-          style={{
-            fontSize: '1rem',
-            fontWeight: 600,
-            color: 'var(--pulse-subtext)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.1em',
-            marginBottom: '1rem',
-          }}
-        >
-          Color Palette
-        </h2>
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-          {[
-            { name: 'Base', color: 'var(--pulse-base)', border: true },
-            { name: 'Surface', color: 'var(--pulse-surface)' },
-            { name: 'Overlay', color: 'var(--pulse-overlay)' },
-            { name: 'Primary', color: 'var(--pulse-primary)' },
-            { name: 'Healthy', color: 'var(--pulse-healthy)' },
-            { name: 'Transient', color: 'var(--pulse-transient)' },
-            { name: 'Danger', color: 'var(--pulse-danger)' },
-            { name: 'Blue', color: 'var(--pulse-blue)' },
-            { name: 'Lavender', color: 'var(--pulse-lavender)' },
-          ].map(({ name, color, border }) => (
-            <div key={name} style={{ textAlign: 'center' }}>
-              <div
-                style={{
-                  width: '4rem',
-                  height: '4rem',
-                  borderRadius: '0.5rem',
-                  backgroundColor: color,
-                  border: border ? '1px solid rgba(255,255,255,0.2)' : 'none',
-                  marginBottom: '0.25rem',
-                }}
+      {/* Main content: ml-16 offset for sidebar */}
+      <div
+        style={{
+          marginLeft:    '64px',
+          flex:          1,
+          display:       'flex',
+          flexDirection: 'column',
+          minHeight:     '100vh',
+        }}
+      >
+        {/* Sticky header */}
+        <Header wsStatus={status} messageCount={messageCount} />
+
+        {/* Page body */}
+        <main style={{ flex: 1, padding: '1.5rem', overflowY: 'auto' }}>
+
+          {/* Phase 3 — design system verification section */}
+          <section id="fleet" style={{ marginBottom: '2.5rem' }}>
+            <SectionHeading title="Fleet Overview" subtitle="All registered pipelines" />
+
+            {!hasPipelines ? (
+              <EmptyState
+                icon={<Server size={36} />}
+                title="No pipelines registered yet"
+                description="Connect a Pulse agent to a pipeline to start seeing real-time container health data here."
               />
-              <span style={{ fontSize: '0.7rem', color: 'var(--pulse-muted)' }}>{name}</span>
-            </div>
-          ))}
-        </div>
-      </section>
+            ) : (
+              <CardSkeleton />
+            )}
+          </section>
 
-      {/* Glass Cards */}
-      <section style={{ marginBottom: '2rem' }}>
-        <h2
-          style={{
-            fontSize: '1rem',
-            fontWeight: 600,
-            color: 'var(--pulse-subtext)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.1em',
-            marginBottom: '1rem',
-          }}
-        >
-          Glassmorphism Cards
-        </h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
-          {/* Healthy Pipeline */}
-          <div className="pipeline-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div>
-                <h3 style={{ fontWeight: 600, color: 'var(--pulse-text)', marginBottom: '0.25rem' }}>
-                  prod-pipeline-01
-                </h3>
-                <span className="env-tag env-tag-production">production</span>
-              </div>
-              <span className="status-dot status-dot-healthy" />
+          <section id="topology" style={{ marginBottom: '2.5rem' }}>
+            <SectionHeading title="Topology Graph" subtitle="Pipeline → container relationships" />
+            <div
+              className="glass-card"
+              style={{ height: '360px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <EmptyState
+                icon={<Server size={32} />}
+                title="Topology view coming in Phase 4"
+                description="The interactive React Flow graph will render here."
+              />
             </div>
-            <p style={{ fontSize: '0.875rem', color: 'var(--pulse-subtext)', marginTop: '0.75rem' }}>
-              4 containers · 🟢 All healthy
-            </p>
-            <div style={{ marginTop: '0.75rem' }}>
-              <div
-                style={{
-                  fontFamily: 'JetBrains Mono, monospace',
-                  fontSize: '1.5rem',
-                  fontWeight: 700,
-                  color: 'var(--pulse-healthy)',
-                }}
-              >
-                72.4%
-              </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--pulse-muted)' }}>avg CPU</div>
-            </div>
-          </div>
+          </section>
 
-          {/* Transient Pipeline */}
-          <div className="pipeline-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div>
-                <h3 style={{ fontWeight: 600, color: 'var(--pulse-text)', marginBottom: '0.25rem' }}>
-                  staging-api-v2
-                </h3>
-                <span className="env-tag env-tag-staging">staging</span>
-              </div>
-              <span className="status-dot status-dot-transient" />
+          <section id="charts" style={{ marginBottom: '2.5rem' }}>
+            <SectionHeading title="Live Charts" subtitle="Real-time metric time-series" />
+            <div
+              className="glass-card"
+              style={{ height: '280px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <EmptyState
+                icon={<Server size={32} />}
+                title="Charts coming in Phase 4"
+                description="Recharts area charts will render here once pipeline data is connected."
+              />
             </div>
-            <p style={{ fontSize: '0.875rem', color: 'var(--pulse-subtext)', marginTop: '0.75rem' }}>
-              2 containers · 🟡 1 transient spike
-            </p>
-            <div style={{ marginTop: '0.75rem' }}>
-              <div
-                style={{
-                  fontFamily: 'JetBrains Mono, monospace',
-                  fontSize: '1.5rem',
-                  fontWeight: 700,
-                  color: 'var(--pulse-transient)',
-                }}
-              >
-                89.1%
-              </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--pulse-muted)' }}>avg CPU</div>
-            </div>
-          </div>
+          </section>
 
-          {/* Danger Pipeline */}
-          <div className="pipeline-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div>
-                <h3 style={{ fontWeight: 600, color: 'var(--pulse-text)', marginBottom: '0.25rem' }}>
-                  dev-local-debug
-                </h3>
-                <span className="env-tag env-tag-development">development</span>
-              </div>
-              <span className="status-dot status-dot-danger" />
+          <section id="actions">
+            <SectionHeading title="Action Feed" subtitle="Autonomous remediation log" />
+            <div
+              className="glass-card"
+              style={{ padding: '1.5rem' }}
+            >
+              <EmptyState
+                icon={<Server size={32} />}
+                title="No actions recorded yet"
+                description="Remediation events will appear here as the ML engine detects and responds to anomalies."
+              />
             </div>
-            <p style={{ fontSize: '0.875rem', color: 'var(--pulse-subtext)', marginTop: '0.75rem' }}>
-              3 containers · 🔴 Impending crash
-            </p>
-            <div style={{ marginTop: '0.75rem' }}>
-              <div
-                style={{
-                  fontFamily: 'JetBrains Mono, monospace',
-                  fontSize: '1.5rem',
-                  fontWeight: 700,
-                  color: 'var(--pulse-danger)',
-                }}
-              >
-                97.8%
-              </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--pulse-muted)' }}>avg CPU</div>
-            </div>
-          </div>
-        </div>
-      </section>
+          </section>
 
-      {/* Status Dots & Animations */}
-      <section style={{ marginBottom: '2rem' }}>
-        <h2
-          style={{
-            fontSize: '1rem',
-            fontWeight: 600,
-            color: 'var(--pulse-subtext)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.1em',
-            marginBottom: '1rem',
-          }}
-        >
-          Status Indicators
-        </h2>
-        <div className="glass-card" style={{ padding: '1.5rem' }}>
-          <div style={{ display: 'flex', gap: '2rem', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span className="status-dot status-dot-healthy" />
-              <span style={{ fontSize: '0.875rem', color: 'var(--pulse-healthy)' }}>Healthy</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span className="status-dot status-dot-transient" />
-              <span style={{ fontSize: '0.875rem', color: 'var(--pulse-transient)' }}>
-                Transient Spike (blinking)
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span className="status-dot status-dot-danger" />
-              <span style={{ fontSize: '0.875rem', color: 'var(--pulse-danger)' }}>
-                Impending Crash (glowing)
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
+        </main>
+      </div>
+    </div>
+  );
+}
 
-      {/* Loading Skeleton */}
-      <section style={{ marginBottom: '2rem' }}>
-        <h2
-          style={{
-            fontSize: '1rem',
-            fontWeight: 600,
-            color: 'var(--pulse-subtext)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.1em',
-            marginBottom: '1rem',
-          }}
-        >
-          Loading Skeleton
-        </h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
-          {[0, 1, 2].map((i) => (
-            <div key={i} style={{ padding: '1.25rem', borderRadius: '0.75rem', border: '1px solid rgba(255,255,255,0.05)' }}>
-              <div className="skeleton" style={{ height: '1.25rem', width: '60%', marginBottom: '0.75rem' }} />
-              <div className="skeleton" style={{ height: '0.875rem', width: '40%', marginBottom: '1rem' }} />
-              <div className="skeleton" style={{ height: '2rem', width: '50%' }} />
-            </div>
-          ))}
-        </div>
-      </section>
+// ── Sub-component: section heading ────────────────────────────────────────────
 
-      {/* Typography */}
-      <section>
-        <h2
-          style={{
-            fontSize: '1rem',
-            fontWeight: 600,
-            color: 'var(--pulse-subtext)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.1em',
-            marginBottom: '1rem',
-          }}
-        >
-          Typography
-        </h2>
-        <div className="glass-card" style={{ padding: '1.5rem' }}>
-          <p style={{ fontSize: '0.875rem', color: 'var(--pulse-text)', marginBottom: '0.5rem' }}>
-            Body text — Inter font (primary text color)
-          </p>
-          <p style={{ fontSize: '0.875rem', color: 'var(--pulse-subtext)', marginBottom: '0.5rem' }}>
-            Secondary text — Inter font (subtext color)
-          </p>
-          <p style={{ fontSize: '0.875rem', color: 'var(--pulse-muted)' }}>
-            Muted text — Inter font (disabled/inactive)
-          </p>
-          <p
-            style={{
-              fontFamily: 'JetBrains Mono, monospace',
-              fontSize: '0.875rem',
-              color: 'var(--pulse-blue)',
-              marginTop: '0.75rem',
-            }}
-          >
-            abc123def456  ←  JetBrains Mono (container IDs, metrics)
-          </p>
-        </div>
-      </section>
+function SectionHeading({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <div style={{ marginBottom: '1rem' }}>
+      <h2
+        style={{
+          fontSize:   '1.125rem',
+          fontWeight: 700,
+          color:      'var(--pulse-text)',
+          margin:     0,
+        }}
+      >
+        {title}
+      </h2>
+      <p
+        style={{
+          fontSize: '0.8125rem',
+          color:    'var(--pulse-muted)',
+          margin:   '2px 0 0 0',
+        }}
+      >
+        {subtitle}
+      </p>
     </div>
   );
 }
