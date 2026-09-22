@@ -1,0 +1,64 @@
+/* ══════════════════════════════════════════════════════════════
+   Pulse — Topology Graph Styles
+   Custom React Flow node and edge overrides for the dark theme.
+   ══════════════════════════════════════════════════════════════ */
+
+/* ── Pipeline node ── */
+.pulse-pipeline-node {
+  background: linear-gradient(135deg, #16213e 0%, #0f3460 100%);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 12px 16px;
+  min-width: 200px;
+  transition: all 0.3s ease;
+  cursor: default;
+}
+
+.pulse-pipeline-node:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  filter: brightness(1.1);
+}
+
+/* ── Container node — base ── */
+.pulse-container-node {
+  background: #16213e;
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 10px 14px;
+  min-width: 180px;
+  transition: all 0.3s ease;
+  cursor: pointer;
+}
+
+.pulse-container-node:hover {
+  filter: brightness(1.15);
+}
+
+/* ── Container node — health state variants ── */
+.pulse-container-node[data-state="0"] {
+  border-color: #a6e3a1;   /* HEALTHY — green */
+}
+
+.pulse-container-node[data-state="1"] {
+  border-color: #f9e2af;   /* TRANSIENT_SPIKE — amber */
+}
+
+.pulse-container-node[data-state="2"] {
+  border-color: #e94560;   /* IMPENDING_CRASH — red */
+  animation: pulseGlow 2s ease-in-out infinite;
+}
+
+/* ── Animated flow edges — "data flowing" effect ── */
+.react-flow__edge-path {
+  stroke-dasharray: 5;
+  animation: flowDash 1s linear infinite;
+}
+
+@keyframes flowDash {
+  to { stroke-dashoffset: -10; }
+}
+
+/* ── React Flow panel overrides ── */
+.react-flow__panel {
+  font-family: var(--font-mono, monospace);
+}
