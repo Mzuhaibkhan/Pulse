@@ -1,6 +1,11 @@
 # ══════════════════════════════════════════════════════════════════
 # Pulse Control Engine — Python Dependencies
 # All versions pinned for reproducibility
+#
+# Phase 1.1 (Project Afterburner): pandas removed from runtime.
+#   feature_engine.py now uses NumpyRingBuffer (zero-alloc NumPy arrays).
+#   pandas is still required in ml/ for the training pipeline — install it
+#   there separately: pip install pandas==2.2.2
 # ══════════════════════════════════════════════════════════════════
 
 # Core Framework
@@ -18,7 +23,8 @@ asyncpg==0.29.0
 psycopg2-binary==2.9.9
 
 # Data Science / ML
-pandas==2.2.2
+# pandas removed (Phase 1.1) — feature_engine.py now uses NumpyRingBuffer.
+# numpy is the ring buffer backend (already a transitive dep of scikit-learn).
 numpy==1.26.4
 scikit-learn==1.5.1
 joblib==1.4.2
