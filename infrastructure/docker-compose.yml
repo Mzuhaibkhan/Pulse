@@ -181,6 +181,38 @@ services:
     networks:
       - pulse-net
 
+  # ── Pulse Dashboard (Next.js Management Console) ─────────────────────
+  # Layer 4: React/Next.js frontend that connects to pulse-backend via
+  # WebSocket for real-time telemetry and REST for pipeline registry.
+  pulse-dashboard:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: pulse-dashboard
+    environment:
+      # These are the Docker-network addresses (not localhost).
+      # next.config.ts embeds NEXT_PUBLIC_* vars at BUILD time, so they
+      # must also be provided here to override the builder defaults at runtime.
+      - NEXT_PUBLIC_WS_URL=ws://pulse-backend:8000/ws
+      - NEXT_PUBLIC_API_URL=http://pulse-backend:8000/api
+    ports:
+      - "3000:3000"                                     # Dashboard UI
+    depends_on:
+      pulse-backend:
+        condition: service_healthy                      # Wait for backend to pass health check
+    labels:
+      com.pulse.role: infrastructure
+      com.pulse.component: management-console
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s                                 # Next.js needs a moment to start
+    restart: unless-stopped
+    networks:
+      - pulse-net
+
 # ── Network Definition ────────────────────────────────────────────────
 networks:
   pulse-net:
