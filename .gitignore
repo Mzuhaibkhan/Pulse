@@ -1,0 +1,78 @@
+# ══════════════════════════════════════════════════════
+# Pulse — Root .gitignore
+# ══════════════════════════════════════════════════════
+
+# ── Environment / Secrets ─────────────────────────────
+.env
+.env.local
+.env.*.local
+# Keep the example file
+!.env.example
+
+# ── Python (backend + ml) ─────────────────────────────
+__pycache__/
+*.py[cod]
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+.Python
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# ── C++ (agents) ─────────────────────────────────────
+agents/build/
+*.o
+*.a
+*.out
+*.exe
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+install_manifest.txt
+
+# ── Node / Next.js (frontend) ────────────────────────
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.turbo/
+*.tsbuildinfo
+.npm/
+
+# ── Docker ────────────────────────────────────────────
+# (docker-compose.override.yml is intentionally NOT ignored — commit it)
+*.log
+
+# ── IDE / Editor ──────────────────────────────────────
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ── ML Model Binaries ─────────────────────────────────
+# Trained model files can be large — store in DVC or S3 instead
+# ml/models/*.pkl
+# Uncomment the line above if you don't want to commit the pkl file.
+# For now, we commit the model so the stack works out of the box.
+
+# ── Data Files ────────────────────────────────────────
+ml/data/raw/*.csv
+ml/data/processed/*.csv
+ml/data/processed/*.parquet
+
+# ── Logs ──────────────────────────────────────────────
+logs/
+*.log
