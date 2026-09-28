@@ -80,8 +80,50 @@ async def deactivate_pipeline(pipeline_id: str):
 
 @router.get("/metrics/{pipeline_id}/{container_id}")
 async def get_recent_metrics(pipeline_id: str, container_id: str, limit: int = 50):
-    """Recent raw metrics."""
+    """Recent raw metrics (3-second resolution)."""
     return await timescale_writer.query_recent_metrics(pipeline_id, container_id, limit)
+
+
+@router.get("/metrics/1m/{pipeline_id}/{container_id}")
+async def get_metrics_1m(
+    pipeline_id: str,
+    container_id: str,
+    hours: int = 24,
+):
+    """1-minute rollup metrics from the continuous aggregate (Phase 2.4).
+
+    Returns pre-computed avg/max CPU, memory, and network bytes in 1-minute
+    buckets — ~20x fewer rows than raw_metrics for dashboard range charts.
+
+    Query param:
+      hours (int): How many hours of history to return. Default: 24.
+                   Range: 1–168 (1 week max to stay within metrics_1m).
+    """
+    hours = max(1, min(hours, 168))
+    return await timescale_writer.query_metrics_aggregate(
+        pipeline_id, container_id, view="metrics_1m", hours=hours
+    )
+
+
+@router.get("/metrics/1h/{pipeline_id}/{container_id}")
+async def get_metrics_1h(
+    pipeline_id: str,
+    container_id: str,
+    days: int = 7,
+):
+    """1-hour rollup metrics from the cascaded continuous aggregate (Phase 2.4).
+
+    Returns pre-computed avg/max CPU, memory, and network bytes in 1-hour
+    buckets — ideal for 7-day and 30-day trend views on the dashboard.
+
+    Query param:
+      days (int): How many days of history to return. Default: 7.
+                  Range: 1–30 (30-day retention limit).
+    """
+    days = max(1, min(days, 30))
+    return await timescale_writer.query_metrics_aggregate(
+        pipeline_id, container_id, view="metrics_1h", hours=days * 24
+    )
 
 
 @router.get("/predictions")
@@ -125,18 +167,18 @@ async def get_internal_stats():
     from app.ingestion.subscriber import redis_subscriber
     from app.control.loop import control_loop
     from app.control.executor import action_executor
-    
+    from app.ml.classifier import classifier
+
     return {
-        "timescale_writer": timescale_writer.get_stats(),
-        "audit_logger": audit_logger.get_stats(),
-        "redis_subscriber": redis_subscriber.get_stats(),
-        "feature_engine": feature_engine.get_stats(),
-        "control_loop": control_loop.get_stats(),
-        "action_executor": action_executor.get_stats(),
-        "cooldown_manager": {
+        "timescale_writer":  timescale_writer.get_stats(),
+        "audit_logger":      audit_logger.get_stats(),
+        "redis_subscriber":  redis_subscriber.get_stats(),
+        "feature_engine":    feature_engine.get_stats(),
+        "classifier":        classifier.get_stats(),        # Phase 2.3
+        "control_loop":      control_loop.get_stats(),
+        "action_executor":   action_executor.get_stats(),
+        "cooldown_manager":  {
             "active_count": await cooldown_manager.get_active_count()
         },
-        "websocket": {
-            "connection_count": ws_manager.connection_count
-        }
+        "websocket":         ws_manager.get_stats(),        # Phase 1.2
     }
