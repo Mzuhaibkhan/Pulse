@@ -1,7 +1,13 @@
 -- ============================================================
--- Pulse Database Schema — PostgreSQL + TimescaleDB
+-- Pulse Database Schema — PostgreSQL + TimescaleDB (v2)
 -- Runs automatically on first container start via
 -- /docker-entrypoint-initdb.d/init.sql
+--
+-- Phase 2 upgrades (Project Afterburner):
+--   2.2 — Native columnar compression on raw_metrics +
+--          processed_features (10–20x disk reduction)
+--   2.4 — Continuous aggregate metrics_1m for downsampled
+--          dashboard historical queries (20x fewer rows)
 -- ============================================================
 
 -- Enable TimescaleDB extension
@@ -12,6 +18,7 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 -- Stores every 3-second metric payload from all agents.
 -- Highest-volume table — one row per container per 3 seconds.
 -- At 10 containers: ~288,000 rows/day, ~8.6M rows/month.
+-- At 100 containers: ~2.88M rows/day — compression is critical.
 -- ────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS raw_metrics (
     id                     BIGSERIAL,
@@ -52,6 +59,41 @@ CREATE INDEX IF NOT EXISTS idx_raw_metrics_time
     ON raw_metrics (time DESC);
 
 -- ────────────────────────────────────────────────────────────
+-- Phase 2.2 — Native Columnar Compression on raw_metrics
+--
+-- TimescaleDB compresses chunks older than 1 hour using a
+-- columnar format, achieving 10–20x compression on time-series
+-- data (DOUBLE PRECISION columns compress especially well).
+--
+-- compress_segmentby:
+--   Groups rows by (pipeline_id, container_id) within each chunk.
+--   Rows for the same container are co-located in the compressed
+--   block → excellent filter performance on per-container queries.
+--
+-- compress_orderby:
+--   Within each segment, rows are ordered time DESC.
+--   Matches the ORDER BY in dashboard range queries → sorted scan
+--   is fully satisfied by the compressed block (no sort step).
+--
+-- Impact at 100 containers (30-day retention):
+--   Before: ~10 GB uncompressed
+--   After:  ~500 MB–1 GB compressed (10–20x ratio)
+-- ────────────────────────────────────────────────────────────
+ALTER TABLE raw_metrics SET (
+    timescaledb.compress,
+    timescaledb.compress_segmentby = 'pipeline_id, container_id',
+    timescaledb.compress_orderby   = 'time DESC'
+);
+
+-- Automatically compress chunks older than 1 hour.
+-- Background job runs periodically inside TimescaleDB.
+SELECT add_compression_policy(
+    'raw_metrics',
+    compress_after => INTERVAL '1 hour',
+    if_not_exists  => TRUE
+);
+
+-- ────────────────────────────────────────────────────────────
 -- TABLE 2: processed_features
 -- Stores engineered features after Pandas rolling-window computation.
 -- Same volume as raw_metrics minus warm-up period.
@@ -83,6 +125,26 @@ SELECT create_hypertable(
 
 CREATE INDEX IF NOT EXISTS idx_processed_features_pipeline
     ON processed_features (pipeline_id, container_id, time DESC);
+
+-- ────────────────────────────────────────────────────────────
+-- Phase 2.2 — Native Columnar Compression on processed_features
+--
+-- Same compression strategy as raw_metrics.
+-- processed_features volume is identical (one row per metric
+-- that passes the warm-up window), so compression is equally
+-- important for long-term storage.
+-- ────────────────────────────────────────────────────────────
+ALTER TABLE processed_features SET (
+    timescaledb.compress,
+    timescaledb.compress_segmentby = 'pipeline_id, container_id',
+    timescaledb.compress_orderby   = 'time DESC'
+);
+
+SELECT add_compression_policy(
+    'processed_features',
+    compress_after => INTERVAL '1 hour',
+    if_not_exists  => TRUE
+);
 
 -- ────────────────────────────────────────────────────────────
 -- TABLE 3: action_log  (Audit Trail)
@@ -142,6 +204,91 @@ ON CONFLICT (pipeline_id) DO NOTHING;
 -- DATA RETENTION POLICIES
 -- Automatically drop chunks older than 30 days.
 -- Runs as a background job inside TimescaleDB.
+-- NOTE: Compression must be applied BEFORE retention drops chunks.
+--       TimescaleDB processes: raw → compressed (1h) → dropped (30d).
 -- ────────────────────────────────────────────────────────────
 SELECT add_retention_policy('raw_metrics',        INTERVAL '30 days', if_not_exists => TRUE);
 SELECT add_retention_policy('processed_features', INTERVAL '30 days', if_not_exists => TRUE);
+
+-- ────────────────────────────────────────────────────────────
+-- Phase 2.4 — Continuous Aggregate: metrics_1m
+--
+-- Pre-computes 1-minute bucket rollups of raw_metrics.
+-- Dashboard historical views query this view instead of the
+-- full raw_metrics table, reducing data fetched by ~20x.
+--
+-- Example: 24-hour history for 1 container
+--   raw_metrics:  28,800 rows  (1 per 3 seconds × 9,600 samples)
+--   metrics_1m:    1,440 rows  (1 per minute × 60 × 24)
+--
+-- Columns:
+--   avg_cpu / max_cpu    — Average and peak CPU % per minute
+--   avg_memory / max_mem — Average and peak memory MB per minute
+--   sum_net_rx/tx        — Total network bytes per minute
+--   sample_count         — How many 3-second samples contributed
+--                          (useful to detect data gaps: < 20 = gap)
+--
+-- Refresh policy: 1-minute lag to allow all inserts to settle.
+-- start_offset = 1 hour covers the last hour on each refresh.
+-- ────────────────────────────────────────────────────────────
+CREATE MATERIALIZED VIEW IF NOT EXISTS metrics_1m
+WITH (timescaledb.continuous) AS
+SELECT
+    time_bucket('1 minute', time)  AS bucket,
+    pipeline_id,
+    container_id,
+    AVG(cpu_usage_pct)             AS avg_cpu,
+    MAX(cpu_usage_pct)             AS max_cpu,
+    AVG(memory_usage_mb)           AS avg_memory,
+    MAX(memory_usage_mb)           AS max_memory,
+    SUM(network_rx_bytes)          AS sum_net_rx,
+    SUM(network_tx_bytes)          AS sum_net_tx,
+    COUNT(*)                       AS sample_count
+FROM raw_metrics
+GROUP BY bucket, pipeline_id, container_id
+WITH NO DATA;
+
+-- Refresh the aggregate every minute, covering the last hour.
+-- end_offset = 1 minute ensures we never include partially-complete buckets.
+SELECT add_continuous_aggregate_policy(
+    'metrics_1m',
+    start_offset      => INTERVAL '1 hour',
+    end_offset        => INTERVAL '1 minute',
+    schedule_interval => INTERVAL '1 minute',
+    if_not_exists     => TRUE
+);
+
+-- ────────────────────────────────────────────────────────────
+-- Phase 2.4 — Continuous Aggregate: metrics_1h
+--
+-- Hourly rollup for long-range dashboard views (7-day, 30-day).
+-- Cascaded from metrics_1m (faster than re-reading raw_metrics).
+--
+-- Example: 7-day history for 1 container
+--   metrics_1m:  10,080 rows  (1 per minute × 60 × 24 × 7)
+--   metrics_1h:    168 rows   (1 per hour   × 24 × 7)
+-- ────────────────────────────────────────────────────────────
+CREATE MATERIALIZED VIEW IF NOT EXISTS metrics_1h
+WITH (timescaledb.continuous) AS
+SELECT
+    time_bucket('1 hour', bucket)  AS bucket,
+    pipeline_id,
+    container_id,
+    AVG(avg_cpu)                   AS avg_cpu,
+    MAX(max_cpu)                   AS max_cpu,
+    AVG(avg_memory)                AS avg_memory,
+    MAX(max_memory)                AS max_memory,
+    SUM(sum_net_rx)                AS sum_net_rx,
+    SUM(sum_net_tx)                AS sum_net_tx,
+    SUM(sample_count)              AS sample_count
+FROM metrics_1m
+GROUP BY time_bucket('1 hour', bucket), pipeline_id, container_id
+WITH NO DATA;
+
+SELECT add_continuous_aggregate_policy(
+    'metrics_1h',
+    start_offset      => INTERVAL '25 hours',
+    end_offset        => INTERVAL '1 hour',
+    schedule_interval => INTERVAL '1 hour',
+    if_not_exists     => TRUE
+);
