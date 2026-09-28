@@ -233,7 +233,62 @@ class TimescaleWriter:
             "total_inserted": self._total_inserted,
             "total_batches":  self._total_batches,
             "buffer_size":    len(self._raw_buffer),
+            "insert_backend": "executemany",   # v2 marker (Phase 2.1)
         }
+
+    async def query_metrics_aggregate(
+        self,
+        pipeline_id: str,
+        container_id: str,
+        view: str,
+        hours: int = 24,
+    ) -> List[Dict]:
+        """Query a continuous aggregate view for downsampled metrics (Phase 2.4).
+
+        Queries either metrics_1m or metrics_1h depending on the requested
+        time range, returning pre-computed rollup buckets instead of raw rows.
+
+        Args:
+            pipeline_id:  Pipeline filter.
+            container_id: Container filter.
+            view:         'metrics_1m' or 'metrics_1h'
+            hours:        Window size in hours (e.g. 24 = last 24 hours).
+
+        Returns:
+            List of dicts with columns:
+              bucket, pipeline_id, container_id,
+              avg_cpu, max_cpu, avg_memory, max_memory,
+              sum_net_rx, sum_net_tx, sample_count
+        """
+        if view not in ("metrics_1m", "metrics_1h"):
+            logger.warning(f"Invalid aggregate view requested: {view}")
+            return []
+
+        query = text(f"""
+            SELECT
+                bucket, pipeline_id, container_id,
+                avg_cpu, max_cpu,
+                avg_memory, max_memory,
+                sum_net_rx, sum_net_tx,
+                sample_count
+            FROM {view}
+            WHERE pipeline_id  = :pipeline_id
+              AND container_id  = :container_id
+              AND bucket        >= NOW() - INTERVAL ':hours hours'
+            ORDER BY bucket ASC
+        """)
+
+        try:
+            async with db.get_session() as session:
+                result = await session.execute(query, {
+                    "pipeline_id":  pipeline_id,
+                    "container_id": container_id,
+                    "hours":        hours,
+                })
+                return [dict(row._mapping) for row in result]
+        except Exception as e:
+            logger.error(f"Failed to query {view}: {e}")
+            return []
 
     # ── Internal ───────────────────────────────────────────────────
 
@@ -243,14 +298,32 @@ class TimescaleWriter:
             await self._flush_buffer_locked()
 
     async def _flush_buffer_locked(self) -> None:
-        """Execute a multi-row INSERT for all buffered rows.
+        """Execute a parameterised batch INSERT for all buffered rows.
 
         MUST be called with self._flush_lock held.
 
-        Uses parameterized VALUES to safely build the multi-row statement.
-        On any database error, rows are put back at the front of the
-        buffer for retry on the next flush cycle. Buffer is trimmed to
-        5× BATCH_SIZE to prevent unbounded growth during sustained errors.
+        UPGRADE (Phase 2.1 — Project Afterburner):
+          BEFORE: Dynamic SQL string concatenation per flush — O(batch_size)
+                  string ops building `VALUES (:time_0,...), (:time_1,...)`.
+          AFTER:  Single static INSERT template + list of row dicts passed to
+                  session.execute() — SQLAlchemy uses executemany() under the
+                  hood, which asyncpg pipelines as a single prepared statement
+                  round-trip to PostgreSQL.
+          Impact: Eliminates string concat overhead. DB sees one prepared-stmt
+                  executemany per batch regardless of batch size. At 100
+                  containers, this avoids building a 100-clause VALUES string
+                  every second.
+
+        Row dict keys (must match buffer_raw_metric() key names):
+          time, pipeline_id, container_id, container_name,
+          cpu, mem, mem_limit, mem_pct,
+          disk_r, disk_w, net_rx, net_tx,
+          tcp, drops, pids, agent_ver, hostname, collect_ms
+
+        On DB error: rows are put back at the front of the buffer for retry
+        on the next flush cycle. Buffer is trimmed to 5× BATCH_SIZE to prevent
+        unbounded growth during sustained failures (Phase 5.2 circuit breaker
+        will replace this with a hard backpressure gate).
         """
         if not self._raw_buffer:
             return
@@ -258,51 +331,30 @@ class TimescaleWriter:
         rows = list(self._raw_buffer)
         self._raw_buffer.clear()
 
+        # ── Single static INSERT statement ─────────────────────────────────
+        # asyncpg will prepare this statement once and reuse it for every batch.
+        # The parameter list maps directly to buffer_raw_metric() row keys.
+        query = text("""
+            INSERT INTO raw_metrics
+                (time, pipeline_id, container_id, container_name,
+                 cpu_usage_pct, memory_usage_mb, memory_limit_mb, memory_usage_pct,
+                 disk_read_bytes, disk_write_bytes,
+                 network_rx_bytes, network_tx_bytes,
+                 tcp_connections, packet_drops, pids_current,
+                 agent_version, host_hostname, collection_duration_ms)
+            VALUES
+                (:time, :pipeline_id, :container_id, :container_name,
+                 :cpu, :mem, :mem_limit, :mem_pct,
+                 :disk_r, :disk_w, :net_rx, :net_tx,
+                 :tcp, :drops, :pids,
+                 :agent_ver, :hostname, :collect_ms)
+        """)
+
         try:
-            values_clauses = []
-            params = {}
-
-            for i, row in enumerate(rows):
-                values_clauses.append(
-                    f"(:time_{i}, :pid_{i}, :cid_{i}, :cname_{i}, "
-                    f":cpu_{i}, :mem_{i}, :mem_limit_{i}, :mem_pct_{i}, "
-                    f":disk_r_{i}, :disk_w_{i}, "
-                    f":net_rx_{i}, :net_tx_{i}, "
-                    f":tcp_{i}, :drops_{i}, :pids_{i}, "
-                    f":agent_ver_{i}, :hostname_{i}, :collect_ms_{i})"
-                )
-                params[f"time_{i}"]       = row["time"]
-                params[f"pid_{i}"]        = row["pipeline_id"]
-                params[f"cid_{i}"]        = row["container_id"]
-                params[f"cname_{i}"]      = row["container_name"]
-                params[f"cpu_{i}"]        = row["cpu"]
-                params[f"mem_{i}"]        = row["mem"]
-                params[f"mem_limit_{i}"]  = row["mem_limit"]
-                params[f"mem_pct_{i}"]    = row["mem_pct"]
-                params[f"disk_r_{i}"]     = row["disk_r"]
-                params[f"disk_w_{i}"]     = row["disk_w"]
-                params[f"net_rx_{i}"]     = row["net_rx"]
-                params[f"net_tx_{i}"]     = row["net_tx"]
-                params[f"tcp_{i}"]        = row["tcp"]
-                params[f"drops_{i}"]      = row["drops"]
-                params[f"pids_{i}"]       = row["pids"]
-                params[f"agent_ver_{i}"]  = row["agent_ver"]
-                params[f"hostname_{i}"]   = row["hostname"]
-                params[f"collect_ms_{i}"] = row["collect_ms"]
-
-            query = text(
-                "INSERT INTO raw_metrics "
-                "(time, pipeline_id, container_id, container_name, "
-                "cpu_usage_pct, memory_usage_mb, memory_limit_mb, memory_usage_pct, "
-                "disk_read_bytes, disk_write_bytes, "
-                "network_rx_bytes, network_tx_bytes, "
-                "tcp_connections, packet_drops, pids_current, "
-                "agent_version, host_hostname, collection_duration_ms) "
-                "VALUES " + ", ".join(values_clauses)
-            )
-
             async with db.get_session() as session:
-                await session.execute(query, params)
+                # Pass a list of dicts — SQLAlchemy/asyncpg issues a single
+                # executemany() call, pipelining all rows in one round-trip.
+                await session.execute(query, rows)
                 await session.commit()
 
             self._total_inserted += len(rows)
@@ -317,7 +369,8 @@ class TimescaleWriter:
             logger.error(f"Batch insert failed: {e}")
             # Put failed rows back at the front for retry on next cycle
             self._raw_buffer = rows + self._raw_buffer
-            # Prevent unbounded growth during sustained DB errors
+            # Prevent unbounded growth during sustained DB errors.
+            # Phase 5.2 will replace this with a proper circuit breaker.
             max_size = settings.batch_insert_size * 5
             if len(self._raw_buffer) > max_size:
                 dropped = len(self._raw_buffer) - max_size
