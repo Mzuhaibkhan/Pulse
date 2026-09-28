@@ -98,10 +98,13 @@ class ControlLoop:
                 pass
             return
 
-        # ── Stage 3: ML prediction ──
+        # ── Stage 3: ML prediction (Phase 2.3 — non-blocking thread pool) ──
         prediction = None
         try:
-            prediction = classifier.predict(features)
+            # predict_async() runs sklearn's predict_proba() in a thread pool
+            # via asyncio.to_thread() — the event loop remains free to dispatch
+            # WebSocket sends and DB commits while inference runs concurrently.
+            prediction = await classifier.predict_async(features)
             self._total_predictions += 1
         except Exception as e:
             logger.error(f"[Stage 3] ML prediction failed: {e}")
