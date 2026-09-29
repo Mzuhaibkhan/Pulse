@@ -1,10 +1,11 @@
 """
 Pulse Control Engine — REST API Routes
 
-Endpoints for health monitoring, pipeline management, and historical data queries.
+Endpoints for health monitoring, pipeline management, historical data queries,
+and Prometheus metrics export (Phase 3.1).
 """
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response
 from typing import List, Dict, Any
 from app.control.registry import pipeline_registry
 from app.storage.timescale import timescale_writer
@@ -14,6 +15,7 @@ from app.ingestion.feature_engine import feature_engine
 from app.api.schemas import PipelineConfig, PipelineCreateRequest
 from app.gateway.websocket import ws_manager
 from app.config import settings
+from app.observability.metrics import get_metrics_output
 
 router = APIRouter(prefix="/api")
 ws_router = APIRouter()
@@ -182,3 +184,26 @@ async def get_internal_stats():
         },
         "websocket":         ws_manager.get_stats(),        # Phase 1.2
     }
+
+
+# ── Prometheus Metrics Export (Phase 3.1) ─────────────────────────────────────
+
+@router.get("/metrics", include_in_schema=False)
+async def prometheus_metrics():
+    """Prometheus text exposition format metrics endpoint.
+
+    Scraped by any Prometheus-compatible monitoring system:
+      - Grafana Cloud (via Prometheus remote-write)
+      - Datadog (via OpenMetrics integration)
+      - Self-hosted Prometheus + Grafana
+
+    Exposes:
+      - Counters: metrics received, predictions, actions, WS messages, DB rows
+      - Gauges:   ring buffer fill levels, WS connections, DB buffer depth
+      - Histograms: processing latency, feature engine time, ML inference, DB flush, WS broadcast
+
+    Note: include_in_schema=False hides this from the OpenAPI docs (it's not
+    a JSON REST endpoint — it returns Prometheus text format).
+    """
+    body, content_type = get_metrics_output()
+    return Response(content=body, media_type=content_type)
