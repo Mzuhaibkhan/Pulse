@@ -1,15 +1,17 @@
 """
-Pulse Control Engine — FastAPI Main Application
+Pulse Control Engine — FastAPI Main Application (v2)
 
 Lifespan startup order (CRITICAL):
-1. Connect to PostgreSQL/TimescaleDB
-2. Start batch insert flush timer
-3. Connect to Redis (for cooldowns)
-4. Load Pipeline Registry from database
-5. Load ML model from .pkl file
-6. Connect Redis Subscriber
-7. Register control loop as metric callback
-8. Start subscriber listener (background)
+1. Configure structured logging (Phase 3.2)
+2. Connect to PostgreSQL/TimescaleDB
+3. Start batch insert flush timer
+4. Connect to Redis (for cooldowns)
+5. Load Pipeline Registry from database
+6. Load ML model from .pkl file
+7. Connect Redis Subscriber
+8. Register control loop as metric callback
+9. Start subscriber listener (background)
+10. Start Prometheus gauge refresh task (Phase 3.1)
 """
 
 import asyncio
@@ -27,11 +29,20 @@ from app.ingestion.subscriber import redis_subscriber
 from app.control.loop import control_loop
 from app.api.routes import router, ws_router
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+from app.observability.logging import configure_logging, get_logger
+from app.observability.metrics import update_gauges
+from app.ingestion.feature_engine import feature_engine
+from app.gateway.websocket import ws_manager
+from app.storage.timescale import timescale_writer as _tw
+from app.config import settings
+
+# ── Structured logging setup (Phase 3.2) ─────────────────────────────────────
+# Must be called BEFORE any module uses get_logger().
+configure_logging(
+    log_level=getattr(settings, 'log_level', 'INFO'),
+    json_logs=True,  # Set to False for pretty console output during local dev
 )
-logger = logging.getLogger("pulse.main")
+logger = get_logger("pulse.main")
 
 
 @asynccontextmanager
@@ -63,13 +74,37 @@ async def lifespan(app: FastAPI):
     # 8. Start subscriber listener (background)
     subscriber_task = asyncio.create_task(redis_subscriber.listen())
     
-    logger.info("Pulse Control Engine startup complete. All systems GO.")
-    
+    # 9. Start background task to refresh Prometheus Gauges every 15 seconds
+    # (Phase 3.1 — Gauges are point-in-time and must be explicitly updated)
+    async def _refresh_gauges() -> None:
+        while True:
+            try:
+                update_gauges(
+                    buffer_status=feature_engine.get_buffer_status(),
+                    ws_connection_count=ws_manager.connection_count,
+                    db_pending=_tw.get_stats()["buffer_size"],
+                )
+            except Exception:
+                pass  # Never crash the engine for a metrics update failure
+            await asyncio.sleep(15)
+
+    gauge_task = asyncio.create_task(_refresh_gauges())
+
+    logger.info("Pulse Control Engine startup complete. All systems GO.",
+                version="2.0", phase="Phase 3 Observability")
+
     yield
     
     # ── SHUTDOWN ──
     logger.info("Shutting down Pulse Control Engine...")
-    
+
+    # 0. Cancel gauge refresh task
+    gauge_task.cancel()
+    try:
+        await gauge_task
+    except asyncio.CancelledError:
+        pass
+
     # 1. Cancel subscriber listener task
     subscriber_task.cancel()
     try:
@@ -94,8 +129,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Pulse Control Engine",
-    description="Autonomous remediation control plane",
-    version="1.0.0",
+    description="Autonomous remediation control plane — Project Afterburner v2",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
