@@ -1,15 +1,20 @@
 'use client';
 
 /**
- * Pulse Dashboard — Zustand Fleet State Store
+ * Pulse Dashboard — Zustand Fleet State Store (v2 — Phase 3.4 Batched)
  *
  * Central state management for all fleet data. Handles high-velocity
- * WebSocket updates (~33 messages/sec for 10 containers) with immutable
- * state updates and rolling buffers.
+ * WebSocket updates (~33 messages/sec for 10 containers, ~330/sec at 100)
+ * with immutable state updates and rolling buffers.
+ *
+ * UPGRADE (Phase 3.4 — Project Afterburner):
+ *   handleBatch() processes N WebSocket messages in a SINGLE set() call.
+ *   Before: 330 individual set() calls/sec = 330 React reconciliation passes.
+ *   After:  10 batch set() calls/sec = 10 React reconciliation passes.
  *
  * Store shape:
- *   pipelines  — Map<pipeline_id, PipelineState>  (live fleet data)
- *   actions    — ActionEvent[]                     (newest-first, max 500)
+ *   pipelines   — Map<pipeline_id, PipelineState>  (live fleet data)
+ *   actions     — ActionEvent[]                    (newest-first, max 500)
  *   lastUpdated — ISO timestamp of last metric
  *
  * All mutations happen through explicit action functions — no direct state
@@ -42,18 +47,24 @@ interface FleetStore {
   actions:     ActionEvent[];
   lastUpdated: string | null;
 
-  // ── Mutating Actions (called by WebSocket handlers) ──
+  // ── Mutating Actions ──
   handleMetric:     (payload: MetricPayload)      => void;
   handlePrediction: (prediction: PredictionResult) => void;
   handleAction:     (action: ActionEvent)           => void;
+  /** Phase 3.4: process a batch of WS messages in a single Zustand set() */
+  handleBatch:      (messages: Array<
+    | { type: 'metric';     data: MetricPayload }
+    | { type: 'prediction'; data: PredictionResult }
+    | { type: 'action';     data: ActionEvent }
+  >) => void;
   setPipelines:     (configs: PipelineConfig[])    => void;
 
   // ── Selectors ──
-  getPipeline:      (id: string)                        => PipelineState | undefined;
-  getContainer:     (pid: string, cid: string)          => ContainerState | undefined;
-  getAllContainers:  ()                                  => ContainerState[];
-  getRecentActions: (limit?: number)                    => ActionEvent[];
-  getFleetHealth:   ()                                  => FleetHealth;
+  getPipeline:      (id: string)               => PipelineState | undefined;
+  getContainer:     (pid: string, cid: string) => ContainerState | undefined;
+  getAllContainers:  ()                         => ContainerState[];
+  getRecentActions: (limit?: number)            => ActionEvent[];
+  getFleetHealth:   ()                          => FleetHealth;
 }
 
 // ── Default Factories ─────────────────────────────────────────────────────────
@@ -215,9 +226,91 @@ export const useFleetStore = create<FleetStore>((set, get) => ({
     });
   },
 
+  // ── handleBatch (Phase 3.4) ──────────────────────────────────────────────
+  /**
+   * Process a batch of WebSocket messages in a SINGLE Zustand set() call.
+   *
+   * Instead of N separate set() calls (one per message at 330/sec), this
+   * collapses an entire 100ms window of messages into one immutable update.
+   * Reduces React reconciliation from 330/sec to 10/sec.
+   */
+  handleBatch: (messages) => {
+    set(state => {
+      const pipelines   = new Map(state.pipelines);
+      let   lastUpdated = state.lastUpdated;
+      const newActions: ActionEvent[] = [];
+
+      for (const message of messages) {
+        if (message.type === 'metric') {
+          const payload = message.data as MetricPayload;
+
+          const pipeline: PipelineState = pipelines.get(payload.pipeline_id)
+            ? { ...pipelines.get(payload.pipeline_id)! }
+            : defaultPipelineState(payload.pipeline_id);
+
+          const containers = new Map(pipeline.containers);
+          const container: ContainerState = containers.get(payload.container_id)
+            ? { ...containers.get(payload.container_id)! }
+            : defaultContainerState(payload.container_id, payload.container_name);
+
+          container.last_metric  = payload.metrics;
+          container.last_updated = payload.timestamp;
+
+          const point: MetricPoint = {
+            timestamp:  payload.timestamp,
+            cpu:        payload.metrics.cpu_usage_pct,
+            memory:     payload.metrics.memory_usage_mb,
+            network_rx: payload.metrics.network_rx_bytes,
+            network_tx: payload.metrics.network_tx_bytes,
+          };
+
+          const history = [...container.metrics_history, point];
+          if (history.length > MAX_METRIC_BUFFER_SIZE) {
+            history.splice(0, history.length - MAX_METRIC_BUFFER_SIZE);
+          }
+          container.metrics_history = history;
+          containers.set(payload.container_id, container);
+
+          const healthCounts = recountHealth(containers);
+          pipelines.set(payload.pipeline_id, { ...pipeline, containers, ...healthCounts });
+          lastUpdated = payload.timestamp;
+
+        } else if (message.type === 'prediction') {
+          const prediction = message.data as PredictionResult;
+          const pipeline  = pipelines.get(prediction.pipeline_id);
+          if (!pipeline) continue;
+
+          const containers = new Map(pipeline.containers);
+          const container  = containers.get(prediction.container_id);
+          if (!container) continue;
+
+          containers.set(prediction.container_id, {
+            ...container,
+            health:     prediction.state,
+            confidence: prediction.confidence,
+          });
+
+          const healthCounts = recountHealth(containers);
+          pipelines.set(prediction.pipeline_id, { ...pipeline, containers, ...healthCounts });
+
+        } else if (message.type === 'action') {
+          newActions.push(message.data as ActionEvent);
+        }
+      }
+
+      // Prepend new actions (newest-first), cap at MAX_ACTIONS
+      const actions = newActions.length > 0
+        ? [...newActions, ...state.actions].slice(0, MAX_ACTIONS)
+        : state.actions;
+
+      return { pipelines, lastUpdated, actions };
+    });
+  },
+
   // ── handleAction ─────────────────────────────────────────────────────────
   /**
    * Prepend new action to the feed (newest-first), capped at MAX_ACTIONS.
+   * Still available for direct use (e.g. from REST API polling).
    */
   handleAction: (action: ActionEvent) => {
     set(state => ({
