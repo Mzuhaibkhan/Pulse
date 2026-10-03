@@ -1,17 +1,18 @@
 """
-Pulse Control Engine — FastAPI Main Application (v2)
+Pulse Control Engine — FastAPI Main Application (v4 — Phase 4)
 
 Lifespan startup order (CRITICAL):
-1. Configure structured logging (Phase 3.2)
-2. Connect to PostgreSQL/TimescaleDB
-3. Start batch insert flush timer
-4. Connect to Redis (for cooldowns)
-5. Load Pipeline Registry from database
-6. Load ML model from .pkl file
-7. Connect Redis Subscriber
-8. Register control loop as metric callback
-9. Start subscriber listener (background)
-10. Start Prometheus gauge refresh task (Phase 3.1)
+ 1. Configure structured logging (Phase 3.2)
+ 2. Connect to PostgreSQL/TimescaleDB
+ 3. Start batch insert flush timer
+ 4. Connect to Redis (for cooldowns)
+ 5. Connect dead-letter queue (Phase 4.4)
+ 6. Load Pipeline Registry from database
+ 7. Load ML model from .pkl file
+ 8. Connect Redis Streams Subscriber (Phase 4.1)
+ 9. Register control loop as metric callback
+10. Start subscriber listener (background)
+11. Start Prometheus gauge refresh task (Phase 3.1)
 """
 
 import asyncio
@@ -26,6 +27,7 @@ from app.control.cooldown import cooldown_manager
 from app.control.registry import pipeline_registry
 from app.ml.classifier import classifier
 from app.ingestion.subscriber import redis_subscriber
+from app.ingestion.dead_letter import dead_letter_queue
 from app.control.loop import control_loop
 from app.api.routes import router, ws_router
 
@@ -59,19 +61,22 @@ async def lifespan(app: FastAPI):
     # 3. Connect to Redis (for cooldowns)
     await cooldown_manager.connect()
     
-    # 4. Load Pipeline Registry from database
+    # 4. Connect dead-letter queue (Phase 4.4 — dedicated Redis connection)
+    await dead_letter_queue.connect()
+    
+    # 5. Load Pipeline Registry from database
     await pipeline_registry.load_from_db()
     
-    # 5. Load ML model from .pkl file
+    # 6. Load ML model from .pkl file
     classifier.load_model()
     
-    # 6. Connect Redis Subscriber
+    # 7. Connect Redis Streams Subscriber (Phase 4.1 — replaces Pub/Sub)
     await redis_subscriber.connect()
     
-    # 7. Register control loop as metric callback
+    # 8. Register control loop as metric callback
     redis_subscriber.on_metric(control_loop.process_metric)
     
-    # 8. Start subscriber listener (background)
+    # 9. Start subscriber listener (background)
     subscriber_task = asyncio.create_task(redis_subscriber.listen())
     
     # 9. Start background task to refresh Prometheus Gauges every 15 seconds
@@ -117,11 +122,14 @@ async def lifespan(app: FastAPI):
     
     # 3. Disconnect Redis subscriber
     await redis_subscriber.disconnect()
+
+    # 4. Disconnect dead-letter queue (Phase 4.4)
+    await dead_letter_queue.disconnect()
     
-    # 4. Disconnect cooldown manager
+    # 5. Disconnect cooldown manager
     await cooldown_manager.disconnect()
     
-    # 5. Disconnect database
+    # 6. Disconnect database
     await db.disconnect()
     
     logger.info("Shutdown complete.")
