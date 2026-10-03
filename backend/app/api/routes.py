@@ -2,7 +2,7 @@
 Pulse Control Engine — REST API Routes
 
 Endpoints for health monitoring, pipeline management, historical data queries,
-and Prometheus metrics export (Phase 3.1).
+Prometheus metrics export (Phase 3.1), and dead-letter inspection (Phase 4.4).
 """
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response
@@ -167,6 +167,7 @@ async def get_feature_buffers():
 async def get_internal_stats():
     """Internal statistics for all components."""
     from app.ingestion.subscriber import redis_subscriber
+    from app.ingestion.dead_letter import dead_letter_queue
     from app.control.loop import control_loop
     from app.control.executor import action_executor
     from app.ml.classifier import classifier
@@ -174,7 +175,7 @@ async def get_internal_stats():
     return {
         "timescale_writer":  timescale_writer.get_stats(),
         "audit_logger":      audit_logger.get_stats(),
-        "redis_subscriber":  redis_subscriber.get_stats(),
+        "redis_subscriber":  redis_subscriber.get_stats(),  # Phase 4.1: streams transport
         "feature_engine":    feature_engine.get_stats(),
         "classifier":        classifier.get_stats(),        # Phase 2.3
         "control_loop":      control_loop.get_stats(),
@@ -183,6 +184,37 @@ async def get_internal_stats():
             "active_count": await cooldown_manager.get_active_count()
         },
         "websocket":         ws_manager.get_stats(),        # Phase 1.2
+        "dead_letter_queue": {
+            **dead_letter_queue.get_stats(),
+            "current_length": await dead_letter_queue.get_length(),
+        },
+    }
+
+
+# ── Dead Letter Queue Inspection (Phase 4.4) ──────────────────────────────────
+
+@router.get("/debug/dead-letters")
+async def get_dead_letters(count: int = 50):
+    """Inspect recent dead-letter entries — metrics that failed all processing stages.
+
+    Returns the most recent `count` entries from the pulse:dead-letter stream.
+    Each entry includes the raw payload, the error message, the pipeline stage
+    that failed, and the timestamp of the failure.
+
+    Query params:
+      count (int): Number of entries to return (default: 50, max: 500).
+
+    Use this endpoint to:
+      - Diagnose invalid payloads from a badly configured agent.
+      - Identify systematic parsing failures after a schema change.
+      - Replay failed messages after fixing an upstream bug.
+    """
+    count = max(1, min(count, 500))
+    from app.ingestion.dead_letter import dead_letter_queue
+    entries = await dead_letter_queue.read_recent(count=count)
+    return {
+        "count":   len(entries),
+        "entries": entries,
     }
 
 
