@@ -29,7 +29,7 @@ RedisPublisher::RedisPublisher(const std::string& host,
     , pipeline_id_(pipeline_id)
     , agent_version_(agent_version)
     , host_hostname_(host_hostname)
-    , channel_("pulse:telemetry:" + pipeline_id)
+    , stream_key_("pulse:telemetry:" + pipeline_id)   // Phase 4.1: stream key (was channel_)
     , context_(nullptr)
     , published_count_(0)
     , dropped_count_(0)
@@ -66,6 +66,7 @@ RedisPublisher::~RedisPublisher() {
               << " published=" << published_count_
               << " dropped="   << dropped_count_
               << " buffered="  << publish_buffer_.size()
+              << " stream="    << stream_key_
               << "\n";
 
     if (context_) {
@@ -110,7 +111,7 @@ bool RedisPublisher::connect() {
 
     std::cerr << "[RedisPublisher] Connected to Redis at "
               << host_ << ":" << port_
-              << ", channel=" << channel_ << "\n";
+              << ", stream=" << stream_key_ << "\n";
 
     // Reset backoff on success
     backoff_ms_ = INITIAL_BACKOFF_MS;
@@ -118,35 +119,43 @@ bool RedisPublisher::connect() {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// is_connected
+// is_connected / get_buffer_size / get_published_count / get_dropped_count
 // ═══════════════════════════════════════════════════════════════════
 
-bool RedisPublisher::is_connected() const {
-    return context_ != nullptr && context_->err == 0;
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// get_buffer_size / get_published_count / get_dropped_count
-// ═══════════════════════════════════════════════════════════════════
-
+bool     RedisPublisher::is_connected()      const { return context_ != nullptr && context_->err == 0; }
 size_t   RedisPublisher::get_buffer_size()    const { return publish_buffer_.size(); }
 uint64_t RedisPublisher::get_published_count() const { return published_count_; }
 uint64_t RedisPublisher::get_dropped_count()   const { return dropped_count_; }
 
 // ═══════════════════════════════════════════════════════════════════
-// publish  (main API)
+// publish_batch  (Phase 4.2 — primary API)
 // ═══════════════════════════════════════════════════════════════════
 
-bool RedisPublisher::publish(const ContainerMetrics& metrics) {
-    std::string payload = serialize(metrics);
+/**
+ * Phase 4.2: Publish all container metrics for one scrape cycle in a
+ * single XADD call.
+ *
+ * This replaces the old pattern of calling publish() once per container,
+ * which issued N PUBLISH (or N XADD) round-trips per scrape cycle.
+ *
+ * At 50 containers: 50 round-trips → 1 round-trip/cycle.
+ * The backend subscriber (subscriber.py) transparently unpacks the
+ * "containers" array and dispatches each metric to the control loop.
+ */
+bool RedisPublisher::publish_batch(const std::vector<ContainerMetrics>& batch) {
+    if (batch.empty()) {
+        return true;  // Nothing to publish
+    }
+
+    std::string payload = serialize_batch(batch);
 
     if (ensure_connected()) {
-        if (publish_raw(payload)) {
-            // On success, try to drain any buffered payloads from a prior outage
+        if (xadd_raw(payload)) {
+            // On success, drain any payloads buffered during a prior outage
             drain_buffer();
             return true;
         }
-        // publish_raw failed — fall through to buffering
+        // xadd_raw failed — fall through to buffering
     }
 
     // Buffer the payload (ring buffer: drop oldest when full)
@@ -154,10 +163,23 @@ bool RedisPublisher::publish(const ContainerMetrics& metrics) {
     if (publish_buffer_.size() > MAX_BUFFER_SIZE) {
         publish_buffer_.pop_front();
         ++dropped_count_;
-        std::cerr << "[RedisPublisher] Buffer full — dropped oldest payload."
+        std::cerr << "[RedisPublisher] Buffer full — dropped oldest batch payload."
                   << " dropped_total=" << dropped_count_ << "\n";
     }
     return false;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// publish  (legacy single-container wrapper)
+// ═══════════════════════════════════════════════════════════════════
+
+/**
+ * Legacy API: publish a single container's metrics.
+ * Wraps publish_batch() with a one-element vector.
+ * Kept for backward compatibility; main.cpp now calls publish_batch().
+ */
+bool RedisPublisher::publish(const ContainerMetrics& metrics) {
+    return publish_batch({metrics});
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -198,7 +220,7 @@ void RedisPublisher::drain_buffer() {
     int drained = 0;
     while (!publish_buffer_.empty()) {
         const std::string& front = publish_buffer_.front();
-        if (publish_raw(front)) {
+        if (xadd_raw(front)) {
             publish_buffer_.pop_front();
             ++drained;
         } else {
@@ -214,29 +236,44 @@ void RedisPublisher::drain_buffer() {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// publish_raw
+// xadd_raw  (Phase 4.1 — replaces publish_raw / PUBLISH)
 // ═══════════════════════════════════════════════════════════════════
 
-bool RedisPublisher::publish_raw(const std::string& json_payload) {
+/**
+ * Phase 4.1: Issue a Redis XADD command instead of PUBLISH.
+ *
+ * Command:
+ *   XADD pulse:telemetry:{pipeline_id} MAXLEN ~ 10000 * payload {json_payload}
+ *
+ * - MAXLEN ~ 10000: soft cap on stream length (amortised O(1) trimming)
+ * - *: auto-generate entry ID (millisecond timestamp + monotonic sequence)
+ * - payload: single field containing the full JSON batch string
+ *
+ * The backend subscriber consumes via XREADGROUP and ACKs with XACK.
+ * Unacknowledged entries remain in the Pending Entries List (PEL) and
+ * are redelivered on the next backend restart.
+ */
+bool RedisPublisher::xadd_raw(const std::string& json_payload) {
     if (!is_connected()) return false;
 
-    // Use binary-safe %b to handle embedded quotes or any special chars in JSON
+    // XADD {stream_key} MAXLEN ~ {MAXLEN} * payload {payload_bytes}
     redisReply* reply = static_cast<redisReply*>(
         redisCommand(context_,
-                     "PUBLISH %s %b",
-                     channel_.c_str(),
+                     "XADD %s MAXLEN ~ %d * payload %b",
+                     stream_key_.c_str(),
+                     STREAM_MAXLEN,
                      json_payload.data(),
                      json_payload.size())
     );
 
     // nullptr = connection lost during command (hiredis sets context_->err)
     if (!reply) {
-        std::cerr << "[RedisPublisher] PUBLISH failed: connection lost\n";
+        std::cerr << "[RedisPublisher] XADD failed: connection lost\n";
         return false;
     }
 
     if (reply->type == REDIS_REPLY_ERROR) {
-        std::cerr << "[RedisPublisher] PUBLISH Redis error: " << reply->str << "\n";
+        std::cerr << "[RedisPublisher] XADD Redis error: " << reply->str << "\n";
         freeReplyObject(reply);
         return false;
     }
@@ -247,37 +284,80 @@ bool RedisPublisher::publish_raw(const std::string& json_payload) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// serialize
+// serialize_batch  (Phase 4.2)
 // ═══════════════════════════════════════════════════════════════════
 
-std::string RedisPublisher::serialize(const ContainerMetrics& metrics) {
+/**
+ * Phase 4.2: Serialize all container metrics into one JSON payload.
+ *
+ * Format:
+ * {
+ *   "pipeline_id":   "prod-payments",
+ *   "timestamp":     "2026-10-02T...",       (ISO 8601, UTC)
+ *   "agent_version": "1.1.0",
+ *   "host_hostname": "worker-01",
+ *   "containers": [
+ *     {
+ *       "container_id":   "a1b2c3...",
+ *       "container_name": "web-1",
+ *       "metrics": {
+ *         "cpu_usage_pct":    ...,
+ *         "memory_usage_mb":  ...,
+ *         ...
+ *       }
+ *     },
+ *     ...
+ *   ]
+ * }
+ *
+ * The timestamp in the envelope is the scrape-cycle start time.
+ * Each container entry reuses its own per-container timestamp
+ * (set by metric_parser.cpp) for fine-grained timing.
+ *
+ * Compact JSON (no whitespace) minimises payload size over the network.
+ */
+std::string RedisPublisher::serialize_batch(const std::vector<ContainerMetrics>& batch) {
     json payload;
 
     // ── Envelope fields ──
-    payload["pipeline_id"]           = pipeline_id_;
-    payload["container_id"]          = metrics.container_id;
-    payload["container_name"]        = metrics.container_name;
-    payload["timestamp"]             = metrics.timestamp;
-    payload["agent_version"]         = agent_version_;
-    payload["host_hostname"]         = host_hostname_;
-    payload["collection_duration_ms"] = metrics.collection_duration_ms;
+    // Use the timestamp of the first container as the cycle timestamp.
+    // All containers in a batch are scraped in the same ~3-second window.
+    const std::string& cycle_ts = batch.empty() ? "" : batch[0].timestamp;
 
-    // ── Nested metrics object ──
-    json m;
-    m["cpu_usage_pct"]    = metrics.cpu_usage_pct;
-    m["memory_usage_mb"]  = metrics.memory_usage_mb;
-    m["memory_limit_mb"]  = metrics.memory_limit_mb;
-    m["memory_usage_pct"] = metrics.memory_usage_pct;
-    m["disk_read_bytes"]  = metrics.disk_read_bytes;
-    m["disk_write_bytes"] = metrics.disk_write_bytes;
-    m["network_rx_bytes"] = metrics.network_rx_bytes;
-    m["network_tx_bytes"] = metrics.network_tx_bytes;
-    m["tcp_connections"]  = metrics.tcp_connections;
-    m["packet_drops"]     = metrics.packet_drops;
-    m["pids_current"]     = metrics.pids_current;
+    payload["pipeline_id"]   = pipeline_id_;
+    payload["timestamp"]     = cycle_ts;
+    payload["agent_version"] = agent_version_;
+    payload["host_hostname"] = host_hostname_;
 
-    payload["metrics"] = m;
+    // ── Containers array ──
+    json containers = json::array();
+    for (const auto& metrics : batch) {
+        json container_entry;
+        container_entry["container_id"]   = metrics.container_id;
+        container_entry["container_name"] = metrics.container_name;
 
-    // Compact JSON — no whitespace — minimises payload size over Pub/Sub
+        // Per-container timestamp (may differ slightly from cycle_ts)
+        container_entry["timestamp"] = metrics.timestamp;
+        container_entry["collection_duration_ms"] = metrics.collection_duration_ms;
+
+        json m;
+        m["cpu_usage_pct"]    = metrics.cpu_usage_pct;
+        m["memory_usage_mb"]  = metrics.memory_usage_mb;
+        m["memory_limit_mb"]  = metrics.memory_limit_mb;
+        m["memory_usage_pct"] = metrics.memory_usage_pct;
+        m["disk_read_bytes"]  = metrics.disk_read_bytes;
+        m["disk_write_bytes"] = metrics.disk_write_bytes;
+        m["network_rx_bytes"] = metrics.network_rx_bytes;
+        m["network_tx_bytes"] = metrics.network_tx_bytes;
+        m["tcp_connections"]  = metrics.tcp_connections;
+        m["packet_drops"]     = metrics.packet_drops;
+        m["pids_current"]     = metrics.pids_current;
+
+        container_entry["metrics"] = m;
+        containers.push_back(container_entry);
+    }
+    payload["containers"] = containers;
+
+    // Compact JSON — no whitespace — minimises bytes-on-wire
     return payload.dump();
 }
