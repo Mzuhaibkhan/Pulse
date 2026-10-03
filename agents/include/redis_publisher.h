@@ -2,26 +2,43 @@
 
 #include <string>
 #include <deque>
+#include <vector>
 #include <cstdint>
 #include <chrono>
 #include <hiredis/hiredis.h>
 #include "metric_parser.h"
 
 // ═══════════════════════════════════════════════════════════════════
-// RedisPublisher — Publishes metric payloads to Redis Pub/Sub
+// RedisPublisher — Publishes metric payloads to Redis Streams (XADD)
 // ═══════════════════════════════════════════════════════════════════
 
 /**
- * Manages the connection to Redis and publishes serialized metric
- * payloads to a pipeline-specific Pub/Sub channel.
+ * Manages the connection to Redis and publishes telemetry payloads
+ * to a pipeline-specific Redis Stream via XADD.
+ *
+ * UPGRADE (Phase 4.1 — Project Afterburner):
+ *   BEFORE: PUBLISH {channel} {payload}  — fire-and-forget Pub/Sub.
+ *           Messages lost if backend is down during publish.
+ *   AFTER:  XADD {stream} MAXLEN ~10000 * payload {payload}
+ *           Messages persist in Redis until the backend ACKs them
+ *           via XACK. Backend restart → unACKed messages redelivered.
+ *   Delivery: at-least-once (duplicates handled by idempotent DB inserts).
+ *
+ * UPGRADE (Phase 4.2 — Project Afterburner):
+ *   BEFORE: One XADD per container per scrape cycle (N round-trips/cycle).
+ *   AFTER:  publish_batch() collects all ContainerMetrics for the cycle
+ *           and calls ONE XADD with a JSON "containers" array.
+ *           At 50 containers: 50 round-trips → 1 round-trip per cycle.
+ *           The backend subscriber unpacks the batch transparently.
  *
  * Key features:
- * - Automatic reconnection with exponential backoff (100ms → 5000ms)
- * - Bounded ring buffer (100 payloads) for surviving short Redis outages
- * - Buffer drain on successful reconnection (replays missed data)
- * - Internal counters for health monitoring (published, dropped, buffered)
+ *   - Automatic reconnection with exponential backoff (100ms → 5000ms)
+ *   - Bounded ring buffer (200 payloads) for surviving Redis outages
+ *   - Buffer drain on reconnect (replays missed batches FIFO)
+ *   - Internal counters for health monitoring (published, dropped, buffered)
+ *   - MAXLEN ~10000 per stream — caps Redis memory regardless of backend lag
  *
- * Channel naming convention:
+ * Stream naming convention:
  *   pulse:telemetry:{pipeline_id}
  *   Example: pulse:telemetry:prod-payments
  *
@@ -34,17 +51,17 @@ public:
      *
      * @param host           Redis hostname (e.g., "redis" for Docker DNS)
      * @param port           Redis port (default: 6379)
-     * @param pipeline_id    Pipeline identifier for channel naming and payload tagging
-     * @param agent_version  Version string to embed in payloads (e.g., "1.0.0")
+     * @param pipeline_id    Pipeline identifier for stream naming and payload tagging
+     * @param agent_version  Version string to embed in payloads (e.g., "1.1.0")
      * @param host_hostname  Hostname of the machine running the agent (auto-resolved if empty)
      *
-     * Sets channel_ = "pulse:telemetry:" + pipeline_id.
+     * Sets stream_key_ = "pulse:telemetry:" + pipeline_id.
      * If host_hostname is empty, resolves via gethostname() syscall.
      */
     RedisPublisher(const std::string& host,
                    int port,
                    const std::string& pipeline_id,
-                   const std::string& agent_version = "1.0.0",
+                   const std::string& agent_version = "1.1.0",
                    const std::string& host_hostname = "");
 
     /**
@@ -66,11 +83,38 @@ public:
     bool connect();
 
     /**
-     * Serialize metrics and publish to Redis Pub/Sub channel.
+     * [Phase 4.2] Batch-publish metrics for all containers in one scrape cycle.
      *
-     * On success:   publishes immediately and drains any backlog.
-     * On failure:   buffers up to MAX_BUFFER_SIZE payloads (ring-buffer;
-     *               oldest is dropped when full).
+     * Serializes all ContainerMetrics into a single JSON payload with a
+     * "containers" array, then issues ONE XADD to the pipeline stream.
+     * This replaces the old pattern of calling publish() once per container.
+     *
+     * Payload format:
+     * {
+     *   "pipeline_id":            "prod-payments",
+     *   "timestamp":              "2026-10-02T...",
+     *   "agent_version":          "1.1.0",
+     *   "host_hostname":          "worker-01",
+     *   "containers": [
+     *     { "container_id": "...", "container_name": "...", "metrics": {...} },
+     *     ...
+     *   ]
+     * }
+     *
+     * On success: drains any backlog from prior outage.
+     * On failure: buffers the serialized payload (ring buffer; oldest dropped
+     *             when full at MAX_BUFFER_SIZE).
+     *
+     * @param batch  List of ContainerMetrics for all scraped containers
+     * @return true if published immediately, false if buffered or dropped
+     */
+    bool publish_batch(const std::vector<ContainerMetrics>& batch);
+
+    /**
+     * [Legacy / single-container] Serialize and publish one container's metrics.
+     *
+     * Kept for backward compatibility with code that calls publish() per container.
+     * Internally calls publish_batch() with a single-element vector.
      *
      * @param metrics  ContainerMetrics to serialize and publish
      * @return true if published immediately, false if buffered or dropped
@@ -98,13 +142,15 @@ private:
     std::string pipeline_id_;
     std::string agent_version_;
     std::string host_hostname_;
-    std::string channel_;          ///< "pulse:telemetry:{pipeline_id}"
+    std::string stream_key_;       ///< "pulse:telemetry:{pipeline_id}"
 
     // ── Connection ──
     redisContext* context_;
 
     // ── Publish Buffer (ring buffer, bounded) ──
-    static constexpr size_t MAX_BUFFER_SIZE = 100;
+    // Stores serialized batch payloads from failed XADD attempts.
+    // Drained FIFO when connection is restored.
+    static constexpr size_t MAX_BUFFER_SIZE = 200;  // ~2× scrape cycles at 100 containers
     std::deque<std::string> publish_buffer_;
 
     // ── Statistics ──
@@ -117,32 +163,18 @@ private:
     static constexpr int INITIAL_BACKOFF_MS = 100;
     static constexpr int MAX_BACKOFF_MS     = 5000;
 
+    // ── MAXLEN for Redis Streams ──
+    // Caps the stream at ~10,000 entries. The ~ (approximate trimming)
+    // makes trimming amortised O(1) instead of O(trimmed entries).
+    static constexpr int STREAM_MAXLEN = 10000;
+
     /**
-     * Serialize ContainerMetrics to the enriched JSON payload format:
-     * {
-     *   "pipeline_id":           "...",
-     *   "container_id":          "...",
-     *   "container_name":        "...",
-     *   "timestamp":             "...",
-     *   "agent_version":         "...",
-     *   "host_hostname":         "...",
-     *   "collection_duration_ms": N,
-     *   "metrics": {
-     *     "cpu_usage_pct":       ...,
-     *     "memory_usage_mb":     ...,
-     *     "memory_limit_mb":     ...,
-     *     "memory_usage_pct":    ...,
-     *     "disk_read_bytes":     ...,
-     *     "disk_write_bytes":    ...,
-     *     "network_rx_bytes":    ...,
-     *     "network_tx_bytes":    ...,
-     *     "tcp_connections":     ...,
-     *     "packet_drops":        ...,
-     *     "pids_current":        ...
-     *   }
-     * }
+     * Serialize a batch of ContainerMetrics into the v2 batch JSON format.
+     *
+     * @param batch  List of ContainerMetrics (may be empty → empty containers array)
+     * @return JSON string in the Phase 4.2 batch format
      */
-    std::string serialize(const ContainerMetrics& metrics);
+    std::string serialize_batch(const std::vector<ContainerMetrics>& batch);
 
     /**
      * Ensure a valid Redis connection, using non-blocking exponential backoff.
@@ -156,17 +188,20 @@ private:
 
     /**
      * Drain the ring buffer by replaying buffered payloads in FIFO order.
-     * Called after every successful publish. Stops if Redis drops again.
+     * Called after every successful XADD. Stops if Redis drops again.
      */
     void drain_buffer();
 
     /**
-     * Issue a Redis PUBLISH command for a single serialized payload.
+     * Issue a Redis XADD command for a single serialized payload.
      *
-     * Uses binary-safe %b format specifier so embedded quotes/nulls in
-     * JSON are handled correctly.
+     * Command issued:
+     *   XADD pulse:telemetry:{pipeline_id} MAXLEN ~ {STREAM_MAXLEN} * payload {json}
+     *
+     * The * auto-generates a stream entry ID (millisecond timestamp + sequence).
+     * The binary-safe %b format specifier handles embedded JSON characters safely.
      *
      * @return true on success, false on any Redis or reply error
      */
-    bool publish_raw(const std::string& json_payload);
+    bool xadd_raw(const std::string& json_payload);
 };
