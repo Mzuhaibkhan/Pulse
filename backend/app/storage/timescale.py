@@ -23,6 +23,7 @@ import asyncio
 from typing import List, Dict, Optional
 from sqlalchemy import text
 from app.storage.database import db
+from app.storage.circuit_breaker import db_circuit_breaker   # Phase 5.2
 from app.api.schemas import MetricPayload, FeatureVector, PredictionResult
 from app.config import settings
 import logging
@@ -39,7 +40,8 @@ class TimescaleWriter:
         self._flush_lock = asyncio.Lock()
         self._flush_task: Optional[asyncio.Task] = None
         self._total_inserted: int = 0
-        self._total_batches: int = 0
+        self._total_batches:  int = 0
+        self._total_dropped:  int = 0   # Phase 5.2: rows dropped when circuit is OPEN
 
     # ── Lifecycle ──────────────────────────────────────────────────
 
@@ -230,10 +232,12 @@ class TimescaleWriter:
     def get_stats(self) -> Dict:
         """Return batch insert statistics for health monitoring."""
         return {
-            "total_inserted": self._total_inserted,
-            "total_batches":  self._total_batches,
-            "buffer_size":    len(self._raw_buffer),
-            "insert_backend": "executemany",   # v2 marker (Phase 2.1)
+            "total_inserted":  self._total_inserted,
+            "total_batches":   self._total_batches,
+            "total_dropped":   self._total_dropped,   # Phase 5.2
+            "buffer_size":     len(self._raw_buffer),
+            "insert_backend":  "executemany",          # v2 marker (Phase 2.1)
+            "circuit_breaker": db_circuit_breaker.get_stats(),  # Phase 5.2
         }
 
     async def query_metrics_aggregate(
@@ -328,12 +332,24 @@ class TimescaleWriter:
         if not self._raw_buffer:
             return
 
+        # ── Phase 5.2: Circuit breaker gate ───────────────────────────────────
+        # If the circuit is OPEN (DB has been failing for recovery_timeout secs),
+        # drop the rows immediately instead of re-queuing them to the buffer.
+        # This prevents the buffer from growing unboundedly during DB outages.
+        if db_circuit_breaker.is_open:
+            dropped = len(self._raw_buffer)
+            self._total_dropped += dropped
+            self._raw_buffer.clear()
+            logger.warning(
+                f"CircuitBreaker OPEN — dropped {dropped} rows from buffer. "
+                f"Total dropped: {self._total_dropped}"
+            )
+            return
+
         rows = list(self._raw_buffer)
         self._raw_buffer.clear()
 
         # ── Single static INSERT statement ─────────────────────────────────
-        # asyncpg will prepare this statement once and reuse it for every batch.
-        # The parameter list maps directly to buffer_raw_metric() row keys.
         query = text("""
             INSERT INTO raw_metrics
                 (time, pipeline_id, container_id, container_name,
@@ -352,13 +368,12 @@ class TimescaleWriter:
 
         try:
             async with db.get_session() as session:
-                # Pass a list of dicts — SQLAlchemy/asyncpg issues a single
-                # executemany() call, pipelining all rows in one round-trip.
                 await session.execute(query, rows)
                 await session.commit()
 
             self._total_inserted += len(rows)
             self._total_batches += 1
+            db_circuit_breaker.record_success()   # Phase 5.2: reset failure counter
 
             logger.debug(
                 f"Batch insert: {len(rows)} rows flushed "
@@ -366,16 +381,25 @@ class TimescaleWriter:
             )
 
         except Exception as e:
+            db_circuit_breaker.record_failure()   # Phase 5.2: may trip circuit to OPEN
             logger.error(f"Batch insert failed: {e}")
-            # Put failed rows back at the front for retry on next cycle
-            self._raw_buffer = rows + self._raw_buffer
-            # Prevent unbounded growth during sustained DB errors.
-            # Phase 5.2 will replace this with a proper circuit breaker.
-            max_size = settings.batch_insert_size * 5
-            if len(self._raw_buffer) > max_size:
-                dropped = len(self._raw_buffer) - max_size
-                self._raw_buffer = self._raw_buffer[-max_size:]
-                logger.warning(f"Buffer overflow: dropped {dropped} oldest rows")
+
+            if db_circuit_breaker.is_open:
+                # Circuit just tripped — drop rows rather than re-queue
+                self._total_dropped += len(rows)
+                logger.warning(
+                    f"Circuit tripped OPEN after failure — discarding {len(rows)} rows "
+                    f"(total_dropped={self._total_dropped})"
+                )
+            else:
+                # Circuit still CLOSED (below threshold) — re-queue for retry
+                self._raw_buffer = rows + self._raw_buffer
+                max_size = settings.batch_insert_size * 5
+                if len(self._raw_buffer) > max_size:
+                    dropped = len(self._raw_buffer) - max_size
+                    self._raw_buffer = self._raw_buffer[-max_size:]
+                    self._total_dropped += dropped
+                    logger.warning(f"Buffer overflow: dropped {dropped} oldest rows")
 
 
 # Singleton instance
