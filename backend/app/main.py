@@ -1,5 +1,5 @@
 """
-Pulse Control Engine — FastAPI Main Application (v4 — Phase 4)
+Pulse Control Engine — FastAPI Main Application (v5 — Phase 5)
 
 Lifespan startup order (CRITICAL):
  1. Configure structured logging (Phase 3.2)
@@ -13,6 +13,16 @@ Lifespan startup order (CRITICAL):
  9. Register control loop as metric callback
 10. Start subscriber listener (background)
 11. Start Prometheus gauge refresh task (Phase 3.1)
+
+Lifespan shutdown order (Phase 5.5 — Graceful Drain):
+  A. Cancel Prometheus gauge task
+  B. Cancel subscriber listener task (stop ingesting new metrics)
+  C. Close all active WebSocket connections (send close frame to clients)
+  D. Drain and stop DB batch flush timer (final flush to TimescaleDB)
+  E. Disconnect Redis subscriber
+  F. Disconnect dead-letter queue
+  G. Disconnect cooldown manager
+  H. Disconnect PostgreSQL connection pool
 """
 
 import asyncio
@@ -96,49 +106,54 @@ async def lifespan(app: FastAPI):
     gauge_task = asyncio.create_task(_refresh_gauges())
 
     logger.info("Pulse Control Engine startup complete. All systems GO.",
-                version="2.0", phase="Phase 3 Observability")
+                version="2.1", phase="Phase 5 Testing+Safety")
 
     yield
     
-    # ── SHUTDOWN ──
+    # ── SHUTDOWN (Phase 5.5 — Graceful Drain) ──
     logger.info("Shutting down Pulse Control Engine...")
 
-    # 0. Cancel gauge refresh task
+    # A. Cancel gauge refresh task
     gauge_task.cancel()
     try:
         await gauge_task
     except asyncio.CancelledError:
         pass
 
-    # 1. Cancel subscriber listener task
+    # B. Cancel subscriber listener task (stop ingesting new metrics first)
     subscriber_task.cancel()
     try:
         await subscriber_task
     except asyncio.CancelledError:
         pass
-        
-    # 2. Stop batch insert flush timer (final flush)
+
+    # C. Close all active WebSocket connections (Phase 5.5)
+    # Send close frames to all dashboard clients before the server exits.
+    await ws_manager.close_all()
+
+    # D. Drain and stop DB batch flush timer (final flush — must be after WS close
+    #    so that no new metrics can arrive and be missed during the drain)
     await timescale_writer.stop_flush_timer()
-    
-    # 3. Disconnect Redis subscriber
+
+    # E. Disconnect Redis subscriber
     await redis_subscriber.disconnect()
 
-    # 4. Disconnect dead-letter queue (Phase 4.4)
+    # F. Disconnect dead-letter queue (Phase 4.4)
     await dead_letter_queue.disconnect()
-    
-    # 5. Disconnect cooldown manager
+
+    # G. Disconnect cooldown manager
     await cooldown_manager.disconnect()
-    
-    # 6. Disconnect database
+
+    # H. Disconnect database
     await db.disconnect()
-    
+
     logger.info("Shutdown complete.")
 
 
 app = FastAPI(
     title="Pulse Control Engine",
     description="Autonomous remediation control plane — Project Afterburner v2",
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
