@@ -66,7 +66,7 @@ async def lifespan(app: FastAPI):
     await db.connect()
     
     # 2. Start batch insert flush timer
-    timescale_writer.start_flush_timer()
+    await timescale_writer.start_flush_timer()
     
     # 3. Connect to Redis (for cooldowns)
     await cooldown_manager.connect()
