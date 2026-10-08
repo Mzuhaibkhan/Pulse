@@ -27,10 +27,7 @@ import sys
 import os
 from unittest.mock import MagicMock, patch
 
-# ---------------------------------------------------------------------------
-# Path bootstrap — allows running from project root without installing the pkg
-# ---------------------------------------------------------------------------
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "backend"))
+# sys.path is configured by the root conftest.py — no manual bootstrap needed.
 
 from app.ml.classifier import Classifier, FEATURE_ORDER
 from app.api.schemas import (
