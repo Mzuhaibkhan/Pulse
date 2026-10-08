@@ -22,10 +22,7 @@ import numpy as np
 import sys
 import os
 
-# ---------------------------------------------------------------------------
-# Path bootstrap — allows running from project root without installing the pkg
-# ---------------------------------------------------------------------------
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "backend"))
+# sys.path is configured by the root conftest.py — no manual bootstrap needed.
 
 from app.ingestion.feature_engine import NumpyRingBuffer, FeatureEngine
 from app.api.schemas import MetricPayload, ContainerMetrics
