@@ -1,0 +1,22 @@
+{
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "basic",
+  "extraPaths": [
+    "backend",
+    "tests"
+  ],
+  "reportMissingModuleSource": "none",
+  "reportMissingImports": "none",
+  "reportMissingTypeStubs": "none",
+  "exclude": [
+    "**/node_modules",
+    "**/.git",
+    "frontend",
+    "agents",
+    "infrastructure"
+  ],
+  "include": [
+    "backend",
+    "tests"
+  ]
+}
