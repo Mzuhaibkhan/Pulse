@@ -14,7 +14,6 @@ from app.control.cooldown import cooldown_manager
 from app.ingestion.feature_engine import feature_engine
 from app.api.schemas import PipelineConfig, PipelineCreateRequest
 from app.gateway.websocket import ws_manager
-from app.config import settings
 from app.observability.metrics import get_metrics_output
 
 router = APIRouter(prefix="/api")
@@ -28,7 +27,7 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             # We don't expect messages from clients, but we need to keep
             # the connection open and detect disconnects.
-            data = await websocket.receive_text()
+            _ = await websocket.receive_text()
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)
 
