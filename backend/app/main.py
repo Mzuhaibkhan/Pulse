@@ -26,7 +26,6 @@ Lifespan shutdown order (Phase 5.5 — Graceful Drain):
 """
 
 import asyncio
-import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
