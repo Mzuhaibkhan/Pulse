@@ -30,7 +30,6 @@ Usage in the subscriber (Phase 4.1):
   silently vanishing at 330 msgs/sec.
 """
 
-import asyncio
 import orjson
 import logging
 from datetime import datetime, timezone
