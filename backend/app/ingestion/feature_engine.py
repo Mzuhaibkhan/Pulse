@@ -37,11 +37,9 @@ Memory efficiency:
 """
 
 import numpy as np
-from collections import defaultdict
 from typing import Optional, Dict, Tuple
 import logging
 from app.api.schemas import MetricPayload, FeatureVector
-from app.config import settings
 
 logger = logging.getLogger("pulse.ingestion.feature_engine")
 
