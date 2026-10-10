@@ -36,7 +36,6 @@ import numpy as np
 import joblib
 import logging
 from pathlib import Path
-from typing import Optional
 from app.api.schemas import (
     FeatureVector,
     PredictionResult,
