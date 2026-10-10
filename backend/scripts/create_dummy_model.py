@@ -44,6 +44,6 @@ output_path.parent.mkdir(parents=True, exist_ok=True)
 joblib.dump(model, output_path)
 
 print(f"✅ Dummy model saved to {output_path}")
-print(f"   Feature names: [cpu_1m_avg, cpu_5m_avg, mem_30s_delta, net_rx_1m_std, cpu_mem_ratio]")
+print("   Feature names: [cpu_1m_avg, cpu_5m_avg, mem_30s_delta, net_rx_1m_std, cpu_mem_ratio]")
 print(f"   Classes: {model.classes_}")
 print(f"   Samples: {n_samples}, Estimators: 100, Max Depth: 10")
