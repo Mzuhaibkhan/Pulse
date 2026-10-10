@@ -1,0 +1,1211 @@
+{
+  "metadata": {
+    "description": "50 sequential telemetry events simulating a container undergoing a load spike",
+    "interval_seconds": 5,
+    "total_duration_seconds": 250
+  },
+  "raw_telemetry_stream": [
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462890,
+      "metrics": {
+        "cpu_usage_percent": 6.95,
+        "memory_usage_bytes": 527246803,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 22594,
+        "network_tx_bytes": 13143
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462895,
+      "metrics": {
+        "cpu_usage_percent": 5.48,
+        "memory_usage_bytes": 529458159,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 26553,
+        "network_tx_bytes": 1842
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462900,
+      "metrics": {
+        "cpu_usage_percent": 8.41,
+        "memory_usage_bytes": 527275053,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 43568,
+        "network_tx_bytes": 5772
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462905,
+      "metrics": {
+        "cpu_usage_percent": 9.16,
+        "memory_usage_bytes": 527778012,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 30038,
+        "network_tx_bytes": 10912
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462910,
+      "metrics": {
+        "cpu_usage_percent": 7.88,
+        "memory_usage_bytes": 524190567,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 18550,
+        "network_tx_bytes": 618
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462915,
+      "metrics": {
+        "cpu_usage_percent": 11.71,
+        "memory_usage_bytes": 522762915,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 13115,
+        "network_tx_bytes": 11643
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462920,
+      "metrics": {
+        "cpu_usage_percent": 6.48,
+        "memory_usage_bytes": 525563261,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 4650,
+        "network_tx_bytes": 4953
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462925,
+      "metrics": {
+        "cpu_usage_percent": 13.96,
+        "memory_usage_bytes": 523610602,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 29923,
+        "network_tx_bytes": 5663
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462930,
+      "metrics": {
+        "cpu_usage_percent": 5.01,
+        "memory_usage_bytes": 519368190,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 11367,
+        "network_tx_bytes": 13353
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462935,
+      "metrics": {
+        "cpu_usage_percent": 11.68,
+        "memory_usage_bytes": 523004467,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 3723,
+        "network_tx_bytes": 11822
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462940,
+      "metrics": {
+        "cpu_usage_percent": 7.78,
+        "memory_usage_bytes": 525236419,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 38095,
+        "network_tx_bytes": 18508
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462945,
+      "metrics": {
+        "cpu_usage_percent": 14.42,
+        "memory_usage_bytes": 523349805,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 22197,
+        "network_tx_bytes": 9098
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462950,
+      "metrics": {
+        "cpu_usage_percent": 9.15,
+        "memory_usage_bytes": 522438142,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 20273,
+        "network_tx_bytes": 17620
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462955,
+      "metrics": {
+        "cpu_usage_percent": 7.99,
+        "memory_usage_bytes": 520335513,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 20003,
+        "network_tx_bytes": 12241
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462960,
+      "metrics": {
+        "cpu_usage_percent": 7.73,
+        "memory_usage_bytes": 522111024,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 45396,
+        "network_tx_bytes": 5475
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462965,
+      "metrics": {
+        "cpu_usage_percent": 11.33,
+        "memory_usage_bytes": 524208791,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 1349,
+        "network_tx_bytes": 6502
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462970,
+      "metrics": {
+        "cpu_usage_percent": 6.16,
+        "memory_usage_bytes": 522554472,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 47919,
+        "network_tx_bytes": 3481
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462975,
+      "metrics": {
+        "cpu_usage_percent": 6.33,
+        "memory_usage_bytes": 519431219,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 21725,
+        "network_tx_bytes": 11551
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462980,
+      "metrics": {
+        "cpu_usage_percent": 6.69,
+        "memory_usage_bytes": 522710861,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 33718,
+        "network_tx_bytes": 6734
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462985,
+      "metrics": {
+        "cpu_usage_percent": 8.52,
+        "memory_usage_bytes": 519692196,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 20270,
+        "network_tx_bytes": 7762
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462990,
+      "metrics": {
+        "cpu_usage_percent": 92.17,
+        "memory_usage_bytes": 524288000,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 21175,
+        "network_tx_bytes": 6189
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462995,
+      "metrics": {
+        "cpu_usage_percent": 87.86,
+        "memory_usage_bytes": 534773760,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 46543,
+        "network_tx_bytes": 2737
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463000,
+      "metrics": {
+        "cpu_usage_percent": 93.87,
+        "memory_usage_bytes": 545259520,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 33293,
+        "network_tx_bytes": 4474
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463005,
+      "metrics": {
+        "cpu_usage_percent": 82.23,
+        "memory_usage_bytes": 555745280,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 40109,
+        "network_tx_bytes": 13639
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463010,
+      "metrics": {
+        "cpu_usage_percent": 92.4,
+        "memory_usage_bytes": 566231040,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 41848,
+        "network_tx_bytes": 5093
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463015,
+      "metrics": {
+        "cpu_usage_percent": 90.02,
+        "memory_usage_bytes": 576716800,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 47049,
+        "network_tx_bytes": 16693
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463020,
+      "metrics": {
+        "cpu_usage_percent": 83.6,
+        "memory_usage_bytes": 587202560,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 17125,
+        "network_tx_bytes": 10563
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463025,
+      "metrics": {
+        "cpu_usage_percent": 93.31,
+        "memory_usage_bytes": 597688320,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 37892,
+        "network_tx_bytes": 8143
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463030,
+      "metrics": {
+        "cpu_usage_percent": 82.67,
+        "memory_usage_bytes": 608174080,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 26660,
+        "network_tx_bytes": 14550
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463035,
+      "metrics": {
+        "cpu_usage_percent": 81.12,
+        "memory_usage_bytes": 618659840,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 48606,
+        "network_tx_bytes": 887
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463040,
+      "metrics": {
+        "cpu_usage_percent": 92.17,
+        "memory_usage_bytes": 629145600,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 29830,
+        "network_tx_bytes": 7765
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463045,
+      "metrics": {
+        "cpu_usage_percent": 7.57,
+        "memory_usage_bytes": 521975265,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 7906,
+        "network_tx_bytes": 11601
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463050,
+      "metrics": {
+        "cpu_usage_percent": 6.09,
+        "memory_usage_bytes": 524272091,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 24108,
+        "network_tx_bytes": 6982
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463055,
+      "metrics": {
+        "cpu_usage_percent": 6.56,
+        "memory_usage_bytes": 522890627,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 2175,
+        "network_tx_bytes": 1626
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463060,
+      "metrics": {
+        "cpu_usage_percent": 12.5,
+        "memory_usage_bytes": 521544412,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 33452,
+        "network_tx_bytes": 4889
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463065,
+      "metrics": {
+        "cpu_usage_percent": 13.68,
+        "memory_usage_bytes": 521567752,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 11077,
+        "network_tx_bytes": 18049
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463070,
+      "metrics": {
+        "cpu_usage_percent": 11.92,
+        "memory_usage_bytes": 523175565,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 41028,
+        "network_tx_bytes": 12395
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463075,
+      "metrics": {
+        "cpu_usage_percent": 9.67,
+        "memory_usage_bytes": 524548651,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 37083,
+        "network_tx_bytes": 11647
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463080,
+      "metrics": {
+        "cpu_usage_percent": 14.87,
+        "memory_usage_bytes": 522895750,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 33104,
+        "network_tx_bytes": 10444
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463085,
+      "metrics": {
+        "cpu_usage_percent": 14.73,
+        "memory_usage_bytes": 520955320,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 15007,
+        "network_tx_bytes": 11777
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463090,
+      "metrics": {
+        "cpu_usage_percent": 14.83,
+        "memory_usage_bytes": 520804763,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 18600,
+        "network_tx_bytes": 14417
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463095,
+      "metrics": {
+        "cpu_usage_percent": 5.3,
+        "memory_usage_bytes": 528300590,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 10031,
+        "network_tx_bytes": 15436
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463100,
+      "metrics": {
+        "cpu_usage_percent": 10.19,
+        "memory_usage_bytes": 524145736,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 48245,
+        "network_tx_bytes": 4423
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463105,
+      "metrics": {
+        "cpu_usage_percent": 10.47,
+        "memory_usage_bytes": 522253207,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 46939,
+        "network_tx_bytes": 1505
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463110,
+      "metrics": {
+        "cpu_usage_percent": 5.19,
+        "memory_usage_bytes": 522647685,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 48569,
+        "network_tx_bytes": 19545
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463115,
+      "metrics": {
+        "cpu_usage_percent": 14.75,
+        "memory_usage_bytes": 525450312,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 43510,
+        "network_tx_bytes": 14737
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463120,
+      "metrics": {
+        "cpu_usage_percent": 9.37,
+        "memory_usage_bytes": 523751257,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 33172,
+        "network_tx_bytes": 3885
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463125,
+      "metrics": {
+        "cpu_usage_percent": 10.06,
+        "memory_usage_bytes": 524381922,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 1556,
+        "network_tx_bytes": 11369
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463130,
+      "metrics": {
+        "cpu_usage_percent": 10.39,
+        "memory_usage_bytes": 525135180,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 1769,
+        "network_tx_bytes": 9123
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463135,
+      "metrics": {
+        "cpu_usage_percent": 9.09,
+        "memory_usage_bytes": 519559410,
+        "memory_limit_bytes": 2147483648,
+        "network_rx_bytes": 3379,
+        "network_tx_bytes": 18997
+      }
+    }
+  ],
+  "engineered_feature_stream": [
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462890,
+      "features": {
+        "cpu_rolling_avg_1m": 6.95,
+        "memory_usage_percent": 24.55,
+        "memory_delta_1m_bytes": 0,
+        "network_rx_rate_bps": 4518,
+        "network_tx_rate_bps": 2628
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462895,
+      "features": {
+        "cpu_rolling_avg_1m": 6.21,
+        "memory_usage_percent": 24.65,
+        "memory_delta_1m_bytes": 2211356,
+        "network_rx_rate_bps": 5310,
+        "network_tx_rate_bps": 368
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462900,
+      "features": {
+        "cpu_rolling_avg_1m": 6.95,
+        "memory_usage_percent": 24.55,
+        "memory_delta_1m_bytes": 28250,
+        "network_rx_rate_bps": 8713,
+        "network_tx_rate_bps": 1154
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462905,
+      "features": {
+        "cpu_rolling_avg_1m": 7.5,
+        "memory_usage_percent": 24.58,
+        "memory_delta_1m_bytes": 531209,
+        "network_rx_rate_bps": 6007,
+        "network_tx_rate_bps": 2182
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462910,
+      "features": {
+        "cpu_rolling_avg_1m": 7.58,
+        "memory_usage_percent": 24.41,
+        "memory_delta_1m_bytes": -3056235,
+        "network_rx_rate_bps": 3710,
+        "network_tx_rate_bps": 123
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462915,
+      "features": {
+        "cpu_rolling_avg_1m": 8.27,
+        "memory_usage_percent": 24.34,
+        "memory_delta_1m_bytes": -4483887,
+        "network_rx_rate_bps": 2623,
+        "network_tx_rate_bps": 2328
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462920,
+      "features": {
+        "cpu_rolling_avg_1m": 8.01,
+        "memory_usage_percent": 24.47,
+        "memory_delta_1m_bytes": -1683541,
+        "network_rx_rate_bps": 930,
+        "network_tx_rate_bps": 990
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462925,
+      "features": {
+        "cpu_rolling_avg_1m": 8.75,
+        "memory_usage_percent": 24.38,
+        "memory_delta_1m_bytes": -3636200,
+        "network_rx_rate_bps": 5984,
+        "network_tx_rate_bps": 1132
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462930,
+      "features": {
+        "cpu_rolling_avg_1m": 8.34,
+        "memory_usage_percent": 24.18,
+        "memory_delta_1m_bytes": -7878612,
+        "network_rx_rate_bps": 2273,
+        "network_tx_rate_bps": 2670
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462935,
+      "features": {
+        "cpu_rolling_avg_1m": 8.67,
+        "memory_usage_percent": 24.35,
+        "memory_delta_1m_bytes": -4242335,
+        "network_rx_rate_bps": 744,
+        "network_tx_rate_bps": 2364
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462940,
+      "features": {
+        "cpu_rolling_avg_1m": 8.59,
+        "memory_usage_percent": 24.46,
+        "memory_delta_1m_bytes": -2010383,
+        "network_rx_rate_bps": 7619,
+        "network_tx_rate_bps": 3701
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462945,
+      "features": {
+        "cpu_rolling_avg_1m": 9.08,
+        "memory_usage_percent": 24.37,
+        "memory_delta_1m_bytes": -3896997,
+        "network_rx_rate_bps": 4439,
+        "network_tx_rate_bps": 1819
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462950,
+      "features": {
+        "cpu_rolling_avg_1m": 9.26,
+        "memory_usage_percent": 24.33,
+        "memory_delta_1m_bytes": -4808660,
+        "network_rx_rate_bps": 4054,
+        "network_tx_rate_bps": 3524
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462955,
+      "features": {
+        "cpu_rolling_avg_1m": 9.47,
+        "memory_usage_percent": 24.23,
+        "memory_delta_1m_bytes": -9122645,
+        "network_rx_rate_bps": 4000,
+        "network_tx_rate_bps": 2448
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462960,
+      "features": {
+        "cpu_rolling_avg_1m": 9.41,
+        "memory_usage_percent": 24.31,
+        "memory_delta_1m_bytes": -5164028,
+        "network_rx_rate_bps": 9079,
+        "network_tx_rate_bps": 1095
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462965,
+      "features": {
+        "cpu_rolling_avg_1m": 9.59,
+        "memory_usage_percent": 24.41,
+        "memory_delta_1m_bytes": -3569220,
+        "network_rx_rate_bps": 269,
+        "network_tx_rate_bps": 1300
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462970,
+      "features": {
+        "cpu_rolling_avg_1m": 9.45,
+        "memory_usage_percent": 24.33,
+        "memory_delta_1m_bytes": -1636094,
+        "network_rx_rate_bps": 9583,
+        "network_tx_rate_bps": 696
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462975,
+      "features": {
+        "cpu_rolling_avg_1m": 9.0,
+        "memory_usage_percent": 24.19,
+        "memory_delta_1m_bytes": -3331695,
+        "network_rx_rate_bps": 4345,
+        "network_tx_rate_bps": 2310
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462980,
+      "features": {
+        "cpu_rolling_avg_1m": 9.02,
+        "memory_usage_percent": 24.34,
+        "memory_delta_1m_bytes": -2852399,
+        "network_rx_rate_bps": 6743,
+        "network_tx_rate_bps": 1346
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462985,
+      "features": {
+        "cpu_rolling_avg_1m": 8.57,
+        "memory_usage_percent": 24.2,
+        "memory_delta_1m_bytes": -3918405,
+        "network_rx_rate_bps": 4054,
+        "network_tx_rate_bps": 1552
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462990,
+      "features": {
+        "cpu_rolling_avg_1m": 15.83,
+        "memory_usage_percent": 24.41,
+        "memory_delta_1m_bytes": 4919810,
+        "network_rx_rate_bps": 4235,
+        "network_tx_rate_bps": 1237
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728462995,
+      "features": {
+        "cpu_rolling_avg_1m": 22.18,
+        "memory_usage_percent": 24.9,
+        "memory_delta_1m_bytes": 11769293,
+        "network_rx_rate_bps": 9308,
+        "network_tx_rate_bps": 547
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463000,
+      "features": {
+        "cpu_rolling_avg_1m": 29.35,
+        "memory_usage_percent": 25.39,
+        "memory_delta_1m_bytes": 20023101,
+        "network_rx_rate_bps": 6658,
+        "network_tx_rate_bps": 894
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463005,
+      "features": {
+        "cpu_rolling_avg_1m": 35.0,
+        "memory_usage_percent": 25.88,
+        "memory_delta_1m_bytes": 32395475,
+        "network_rx_rate_bps": 8021,
+        "network_tx_rate_bps": 2727
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463010,
+      "features": {
+        "cpu_rolling_avg_1m": 41.94,
+        "memory_usage_percent": 26.37,
+        "memory_delta_1m_bytes": 43792898,
+        "network_rx_rate_bps": 8369,
+        "network_tx_rate_bps": 1018
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463015,
+      "features": {
+        "cpu_rolling_avg_1m": 48.78,
+        "memory_usage_percent": 26.86,
+        "memory_delta_1m_bytes": 56381287,
+        "network_rx_rate_bps": 9409,
+        "network_tx_rate_bps": 3338
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463020,
+      "features": {
+        "cpu_rolling_avg_1m": 55.1,
+        "memory_usage_percent": 27.34,
+        "memory_delta_1m_bytes": 65091536,
+        "network_rx_rate_bps": 3425,
+        "network_tx_rate_bps": 2112
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463025,
+      "features": {
+        "cpu_rolling_avg_1m": 61.93,
+        "memory_usage_percent": 27.83,
+        "memory_delta_1m_bytes": 73479529,
+        "network_rx_rate_bps": 7578,
+        "network_tx_rate_bps": 1628
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463030,
+      "features": {
+        "cpu_rolling_avg_1m": 68.31,
+        "memory_usage_percent": 28.32,
+        "memory_delta_1m_bytes": 85619608,
+        "network_rx_rate_bps": 5332,
+        "network_tx_rate_bps": 2910
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463035,
+      "features": {
+        "cpu_rolling_avg_1m": 74.54,
+        "memory_usage_percent": 28.81,
+        "memory_delta_1m_bytes": 99228621,
+        "network_rx_rate_bps": 9721,
+        "network_tx_rate_bps": 177
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463040,
+      "features": {
+        "cpu_rolling_avg_1m": 81.66,
+        "memory_usage_percent": 29.3,
+        "memory_delta_1m_bytes": 106434739,
+        "network_rx_rate_bps": 5966,
+        "network_tx_rate_bps": 1553
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463045,
+      "features": {
+        "cpu_rolling_avg_1m": 81.58,
+        "memory_usage_percent": 24.31,
+        "memory_delta_1m_bytes": 2283069,
+        "network_rx_rate_bps": 1581,
+        "network_tx_rate_bps": 2320
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463050,
+      "features": {
+        "cpu_rolling_avg_1m": 74.41,
+        "memory_usage_percent": 24.41,
+        "memory_delta_1m_bytes": -15908,
+        "network_rx_rate_bps": 4821,
+        "network_tx_rate_bps": 1396
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463055,
+      "features": {
+        "cpu_rolling_avg_1m": 67.63,
+        "memory_usage_percent": 24.35,
+        "memory_delta_1m_bytes": -11883132,
+        "network_rx_rate_bps": 435,
+        "network_tx_rate_bps": 325
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463060,
+      "features": {
+        "cpu_rolling_avg_1m": 60.85,
+        "memory_usage_percent": 24.29,
+        "memory_delta_1m_bytes": -23715107,
+        "network_rx_rate_bps": 6690,
+        "network_tx_rate_bps": 977
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463065,
+      "features": {
+        "cpu_rolling_avg_1m": 55.14,
+        "memory_usage_percent": 24.29,
+        "memory_delta_1m_bytes": -34177527,
+        "network_rx_rate_bps": 2215,
+        "network_tx_rate_bps": 3609
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463070,
+      "features": {
+        "cpu_rolling_avg_1m": 48.43,
+        "memory_usage_percent": 24.36,
+        "memory_delta_1m_bytes": -43055474,
+        "network_rx_rate_bps": 8205,
+        "network_tx_rate_bps": 2479
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463075,
+      "features": {
+        "cpu_rolling_avg_1m": 41.74,
+        "memory_usage_percent": 24.43,
+        "memory_delta_1m_bytes": -52168148,
+        "network_rx_rate_bps": 7416,
+        "network_tx_rate_bps": 2329
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463080,
+      "features": {
+        "cpu_rolling_avg_1m": 36.01,
+        "memory_usage_percent": 24.35,
+        "memory_delta_1m_bytes": -64306809,
+        "network_rx_rate_bps": 6620,
+        "network_tx_rate_bps": 2088
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463085,
+      "features": {
+        "cpu_rolling_avg_1m": 29.46,
+        "memory_usage_percent": 24.26,
+        "memory_delta_1m_bytes": -76732999,
+        "network_rx_rate_bps": 3001,
+        "network_tx_rate_bps": 2355
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463090,
+      "features": {
+        "cpu_rolling_avg_1m": 23.81,
+        "memory_usage_percent": 24.25,
+        "memory_delta_1m_bytes": -87369316,
+        "network_rx_rate_bps": 3720,
+        "network_tx_rate_bps": 2883
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463095,
+      "features": {
+        "cpu_rolling_avg_1m": 17.49,
+        "memory_usage_percent": 24.6,
+        "memory_delta_1m_bytes": -90359249,
+        "network_rx_rate_bps": 2006,
+        "network_tx_rate_bps": 3087
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463100,
+      "features": {
+        "cpu_rolling_avg_1m": 10.66,
+        "memory_usage_percent": 24.41,
+        "memory_delta_1m_bytes": -104999863,
+        "network_rx_rate_bps": 9649,
+        "network_tx_rate_bps": 884
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463105,
+      "features": {
+        "cpu_rolling_avg_1m": 10.9,
+        "memory_usage_percent": 24.32,
+        "memory_delta_1m_bytes": 277942,
+        "network_rx_rate_bps": 9387,
+        "network_tx_rate_bps": 301
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463110,
+      "features": {
+        "cpu_rolling_avg_1m": 10.83,
+        "memory_usage_percent": 24.34,
+        "memory_delta_1m_bytes": -1624405,
+        "network_rx_rate_bps": 9713,
+        "network_tx_rate_bps": 3909
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463115,
+      "features": {
+        "cpu_rolling_avg_1m": 11.51,
+        "memory_usage_percent": 24.47,
+        "memory_delta_1m_bytes": 2559685,
+        "network_rx_rate_bps": 8702,
+        "network_tx_rate_bps": 2947
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463120,
+      "features": {
+        "cpu_rolling_avg_1m": 11.25,
+        "memory_usage_percent": 24.39,
+        "memory_delta_1m_bytes": 2206845,
+        "network_rx_rate_bps": 6634,
+        "network_tx_rate_bps": 777
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463125,
+      "features": {
+        "cpu_rolling_avg_1m": 10.95,
+        "memory_usage_percent": 24.42,
+        "memory_delta_1m_bytes": 2814170,
+        "network_rx_rate_bps": 311,
+        "network_tx_rate_bps": 2273
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463130,
+      "features": {
+        "cpu_rolling_avg_1m": 10.82,
+        "memory_usage_percent": 24.45,
+        "memory_delta_1m_bytes": 1959615,
+        "network_rx_rate_bps": 353,
+        "network_tx_rate_bps": 1824
+      }
+    },
+    {
+      "pipeline_id": "pipeline-prod-payment",
+      "container_id": "8f3a9c2b4e1d",
+      "timestamp": 1728463135,
+      "features": {
+        "cpu_rolling_avg_1m": 10.77,
+        "memory_usage_percent": 24.19,
+        "memory_delta_1m_bytes": -4989240,
+        "network_rx_rate_bps": 675,
+        "network_tx_rate_bps": 3799
+      }
+    }
+  ]
+}
