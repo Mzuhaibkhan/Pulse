@@ -38,7 +38,6 @@ Prometheus metric (Phase 3.1 integration):
     0 = CLOSED, 1 = OPEN, 2 = HALF_OPEN
 """
 
-import asyncio
 import time
 import logging
 from enum import IntEnum
