@@ -15,6 +15,7 @@
  * are rendered, keeping animations smooth even with a 200-point buffer.
  */
 
+import type { ReactNode }  from 'react';
 import {
   AreaChart,
   Area,
@@ -70,9 +71,12 @@ export default function MetricCharts({ containerId, pipelineId }: MetricChartsPr
       fontSize:    '12px',
       color:       '#cdd6f4',
     },
-    labelFormatter: (ts: string) => {
-      try { return format(new Date(ts), 'HH:mm:ss'); }
-      catch { return ts; }
+    labelFormatter: (label: ReactNode) => {
+      if (typeof label === 'string' || typeof label === 'number') {
+        try { return format(new Date(label), 'HH:mm:ss'); }
+        catch { return String(label); }
+      }
+      return label;
     },
   };
 
