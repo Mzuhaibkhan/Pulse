@@ -128,7 +128,7 @@ export default function MetricCharts({ containerId, pipelineId }: MetricChartsPr
             />
             <Tooltip
               {...tooltipStyle}
-              formatter={(v: number) => [`${v.toFixed(1)}%`, 'CPU']}
+              formatter={(v: number | undefined) => [`${(v ?? 0).toFixed(1)}%`, 'CPU']}
             />
             <Area
               type="monotone"
@@ -165,7 +165,7 @@ export default function MetricCharts({ containerId, pipelineId }: MetricChartsPr
             />
             <Tooltip
               {...tooltipStyle}
-              formatter={(v: number) => [formatMB(v), 'Memory']}
+              formatter={(v: number | undefined) => [formatMB(v ?? 0), 'Memory']}
             />
             <Area
               type="monotone"
@@ -205,7 +205,7 @@ export default function MetricCharts({ containerId, pipelineId }: MetricChartsPr
             />
             <Tooltip
               {...tooltipStyle}
-              formatter={(v: number, name: string) => [formatBytes(v), name === 'network_rx' ? 'RX' : 'TX']}
+              formatter={(v: number | undefined, name: string) => [formatBytes(v ?? 0), name === 'network_rx' ? 'RX' : 'TX']}
             />
             <Legend
               iconType="circle"
