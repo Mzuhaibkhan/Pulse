@@ -25,18 +25,12 @@ export default function PipelineDetailPage() {
   const router     = useRouter();
   const pipelineId = params.id as string;
 
-  const handleMetric     = useFleetStore((s) => s.handleMetric);
-  const handlePrediction = useFleetStore((s) => s.handlePrediction);
-  const handleAction     = useFleetStore((s) => s.handleAction);
   const setPipelines     = useFleetStore((s) => s.setPipelines);
   const pipeline         = useFleetStore((s) => s.getPipeline(pipelineId));
 
   // Maintain WebSocket connection on this page too — store is shared (singleton)
-  const { status, messageCount } = useWebSocket({
-    onMetric:     handleMetric,
-    onPrediction: handlePrediction,
-    onAction:     handleAction,
-  });
+  // Phase 3.4: hook writes directly to Zustand store via handleBatch.
+  const { status, messageCount } = useWebSocket();
 
   // Ensure pipeline registry is loaded (in case user navigates directly to URL)
   useEffect(() => {
