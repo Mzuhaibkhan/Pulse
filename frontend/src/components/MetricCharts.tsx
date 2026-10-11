@@ -70,7 +70,9 @@ export default function MetricCharts({ containerId, pipelineId }: MetricChartsPr
       fontSize:    '12px',
       color:       '#cdd6f4',
     },
-    labelFormatter: (ts: string) => {
+    labelFormatter: (label: React.ReactNode) => {
+      if (typeof label !== 'string' && typeof label !== 'number') return label;
+      const ts = String(label);
       try { return format(new Date(ts), 'HH:mm:ss'); }
       catch { return ts; }
     },
