@@ -25,7 +25,7 @@ import os
 # sys.path is configured by the root conftest.py — no manual bootstrap needed.
 
 from app.ingestion.feature_engine import NumpyRingBuffer, FeatureEngine
-from app.api.schemas import MetricPayload, ContainerMetrics
+from app.api.schemas import MetricPayload, MetricData
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -49,7 +49,7 @@ def make_payload(
         agent_version="1.1.0",
         host_hostname="test-host",
         collection_duration_ms=1,
-        metrics=ContainerMetrics(
+        metrics=MetricData(
             cpu_usage_pct=cpu,
             memory_usage_mb=mem,
             memory_limit_mb=mem_limit,
