@@ -32,19 +32,14 @@ interface SelectedContainer {
 }
 
 export default function Home() {
-  const handleMetric     = useFleetStore((s) => s.handleMetric);
-  const handlePrediction = useFleetStore((s) => s.handlePrediction);
-  const handleAction     = useFleetStore((s) => s.handleAction);
-  const setPipelines     = useFleetStore((s) => s.setPipelines);
+  const setPipelines = useFleetStore((s) => s.setPipelines);
 
   const [selected, setSelected] = useState<SelectedContainer | null>(null);
 
   // ── WebSocket — single connection for all data ──
-  const { status, messageCount } = useWebSocket({
-    onMetric:     handleMetric,
-    onPrediction: handlePrediction,
-    onAction:     handleAction,
-  });
+  // Phase 3.4: hook writes directly to the Zustand store via handleBatch.
+  // onMetric/onPrediction/onAction callbacks are no longer part of the API.
+  const { status, messageCount } = useWebSocket();
 
   // ── REST: load pipeline registry on mount ──
   useEffect(() => {
