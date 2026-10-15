@@ -103,7 +103,7 @@ class Classifier:
 
     def is_loaded(self) -> bool:
         """Check if a model is loaded and ready for inference."""
-        return self._model is not None
+        return self._model is not None and hasattr(self._model, "predict_proba")
 
     def predict(self, features: FeatureVector) -> PredictionResult:
         """Run inference on a single feature vector.
@@ -120,7 +120,8 @@ class Classifier:
         If no model is loaded, returns HEALTHY with confidence=1.0
         (safe fallback — no autonomous actions are triggered).
         """
-        if not self.is_loaded():
+        model = self._model
+        if not self.is_loaded() or model is None or not hasattr(model, "predict_proba"):
             return PredictionResult(
                 pipeline_id=features.pipeline_id,
                 container_id=features.container_id,
@@ -140,7 +141,7 @@ class Classifier:
         t0 = time.perf_counter()
         try:
             # predict_proba returns shape (1, n_classes)
-            probabilities = self._model.predict_proba(feature_array)[0]
+            probabilities = model.predict_proba(feature_array)[0]
             predicted_class = int(np.argmax(probabilities))
             confidence = float(probabilities[predicted_class])
 
