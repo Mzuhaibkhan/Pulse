@@ -214,7 +214,6 @@ class TestEndToEndPipeline:
                 async with websockets.connect(WS_URL, ping_timeout=None) as ws:
                     inject_metric(redis_client, cpu=25.0)
                     # Wait up to 5 seconds for a metric message
-                    ws.settimeout(5)
                     try:
                         msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
                         received_messages.append(json.loads(msg))
