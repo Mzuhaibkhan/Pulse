@@ -1,5 +1,3 @@
-version: "3.8"
-
 # ═══════════════════════════════════════════════════════════════════════
 # Pulse — Master Docker Compose Orchestration
 # Purpose: Provision the complete infrastructure stack for the Pulse
