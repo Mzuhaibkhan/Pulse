@@ -260,3 +260,21 @@ class TestClassifier:
         clf = Classifier()
         clf._model = make_mock_model(class_index=0)
         assert clf.is_loaded() is True
+
+    def test_none_model_safe_fallback_when_is_loaded_bypassed(self):
+        """Even if is_loaded() returns True when _model is None, predict() must not crash."""
+        clf = Classifier()
+        clf._model = None
+        with patch.object(clf, "is_loaded", return_value=True):
+            result = clf.predict(make_features())
+            assert result.state == PredictionState.HEALTHY
+            assert result.confidence == pytest.approx(1.0)
+
+    def test_model_without_predict_proba_returns_healthy_fallback(self):
+        """If _model does not have predict_proba, predict() safely returns HEALTHY."""
+        clf = Classifier()
+        clf._model = object()  # Plain object without predict_proba
+        assert clf.is_loaded() is False
+        result = clf.predict(make_features())
+        assert result.state == PredictionState.HEALTHY
+        assert result.confidence == pytest.approx(1.0)
