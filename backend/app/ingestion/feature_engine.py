@@ -325,7 +325,7 @@ class FeatureEngine:
             "buffer_backend":      "numpy",   # v2 marker
         }
 
-    def clear(self, key: IsolationKey = None) -> None:
+    def clear(self, key: IsolationKey | None = None) -> None:
         """Clear buffer(s).
 
         Args:
