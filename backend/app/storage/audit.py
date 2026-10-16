@@ -98,7 +98,7 @@ class AuditLogger:
             return -1
 
     async def get_recent_actions(
-        self, pipeline_id: str = None, limit: int = 50, offset: int = 0
+        self, pipeline_id: str | None = None, limit: int = 50, offset: int = 0
     ) -> List[Dict]:
         """Query recent actions, optionally filtered by pipeline.
 
