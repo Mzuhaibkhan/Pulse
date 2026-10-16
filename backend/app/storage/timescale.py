@@ -204,7 +204,7 @@ class TimescaleWriter:
             return []
 
     async def query_recent_predictions(
-        self, pipeline_id: str = None, limit: int = 100
+        self, pipeline_id: str | None = None, limit: int = 100
     ) -> List[Dict]:
         """Query recent ML predictions, optionally filtered by pipeline."""
         if pipeline_id:
