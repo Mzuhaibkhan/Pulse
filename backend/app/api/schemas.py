@@ -85,7 +85,7 @@ class MetricPayload(BaseModel):
     pipeline_id:    str
     container_id:   str
     container_name: str
-    timestamp:      datetime
+    timestamp:      datetime | str
     metrics:        MetricData
 
     # v2 enrichment fields (backward compatible with defaults)
@@ -113,7 +113,7 @@ class FeatureVector(BaseModel):
     pipeline_id:    str
     container_id:   str
     container_name: str
-    timestamp:      datetime
+    timestamp:      datetime | str
 
     # Core ML features
     cpu_1m_avg:    float
