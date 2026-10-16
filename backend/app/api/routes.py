@@ -128,13 +128,13 @@ async def get_metrics_1h(
 
 
 @router.get("/predictions")
-async def get_recent_predictions(pipeline_id: str = None, limit: int = 50):
+async def get_recent_predictions(pipeline_id: str | None = None, limit: int = 50):
     """Recent predictions."""
     return await timescale_writer.query_recent_predictions(pipeline_id, limit)
 
 
 @router.get("/actions")
-async def get_recent_actions(pipeline_id: str = None, limit: int = 50, offset: int = 0):
+async def get_recent_actions(pipeline_id: str | None = None, limit: int = 50, offset: int = 0):
     """Recent actions (paginated, filterable)."""
     return await audit_logger.get_recent_actions(pipeline_id, limit, offset)
 
