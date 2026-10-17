@@ -40,7 +40,7 @@ import asyncio
 import redis.asyncio as aioredis
 import orjson
 import logging
-from typing import Callable, Awaitable, Optional, List
+from typing import Callable, Awaitable, Optional, List, Any
 from app.config import settings
 from app.api.schemas import MetricPayload
 
@@ -189,6 +189,8 @@ class RedisStreamsSubscriber:
         """
         if stream_key in self._streams:
             return
+        if not self.redis:
+            return
         try:
             await self.redis.xgroup_create(
                 name=stream_key,
@@ -228,6 +230,10 @@ class RedisStreamsSubscriber:
 
         while self._running:
             try:
+                if not self.redis:
+                    await asyncio.sleep(1)
+                    continue
+
                 # ── Read new messages from all registered streams ──────────
                 if not self._streams:
                     await asyncio.sleep(1)
@@ -235,7 +241,7 @@ class RedisStreamsSubscriber:
 
                 # Build the streams dict: {stream_key: ">"} means "deliver
                 # messages not yet seen by this consumer group".
-                read_streams = {k: ">" for k in self._streams}
+                read_streams: dict[Any, Any] = {k: ">" for k in self._streams}
 
                 entries = await self.redis.xreadgroup(
                     groupname=CONSUMER_GROUP,
@@ -252,15 +258,20 @@ class RedisStreamsSubscriber:
                     continue
 
                 # ── Process each stream's messages ─────────────────────────
-                for stream_key, messages in entries:
+                for stream_item in entries:
+                    if not isinstance(stream_item, (list, tuple)) or len(stream_item) < 2:
+                        continue
+                    stream_key, messages = stream_item[0], stream_item[1]
                     stream_name = (
                         stream_key.decode() if isinstance(stream_key, bytes)
-                        else stream_key
+                        else str(stream_key)
                     )
                     await self._ensure_group_for_stream(stream_name)
 
-                    for msg_id, fields in messages:
-                        await self._handle_message(stream_name, msg_id, fields)
+                    if isinstance(messages, list):
+                        for msg_item in messages:
+                            if isinstance(msg_item, (list, tuple)) and len(msg_item) >= 2:
+                                await self._handle_message(stream_name, msg_item[0], msg_item[1])
 
                 await self._scan_for_new_streams()
                 retry_delay = 1
@@ -374,6 +385,8 @@ class RedisStreamsSubscriber:
 
     async def _ack(self, stream_name: str, msg_id: bytes) -> None:
         """ACK a message — removes it from the Pending Entries List."""
+        if not self.redis:
+            return
         try:
             await self.redis.xack(stream_name, CONSUMER_GROUP, msg_id)
             self._total_acked += 1
@@ -386,6 +399,8 @@ class RedisStreamsSubscriber:
         Called on each XREADGROUP iteration. Enables auto-registration of
         new pipeline streams without restarting the backend.
         """
+        if not self.redis:
+            return
         try:
             async for key in self.redis.scan_iter(
                 match="pulse:telemetry:*", count=50
