@@ -33,7 +33,7 @@ Usage in the subscriber (Phase 4.1):
 import orjson
 import logging
 from datetime import datetime, timezone
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 import redis.asyncio as aioredis
 from app.config import settings
 
@@ -109,7 +109,7 @@ class DeadLetterQueue:
             )
             return
 
-        fields = {
+        fields: dict[Any, Any] = {
             b"payload":   payload_bytes,
             b"error":     error.encode("utf-8", errors="replace"),
             b"stage":     stage.encode("utf-8"),
@@ -153,15 +153,20 @@ class DeadLetterQueue:
             logger.warning(f"Failed to read dead-letter stream: {e}")
             return []
 
+        if not raw_entries:
+            return []
+
         results = []
         for entry_id, fields in reversed(raw_entries):  # chronological order
+            if not fields:
+                continue
             entry_id_str = (
-                entry_id.decode() if isinstance(entry_id, bytes) else entry_id
+                entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
             )
 
             # Decode fields — stored as bytes
-            def _decode(v: bytes) -> str:
-                return v.decode("utf-8", errors="replace") if isinstance(v, bytes) else v
+            def _decode(v: Any) -> str:
+                return v.decode("utf-8", errors="replace") if isinstance(v, bytes) else str(v or "")
 
             payload_raw = fields.get(b"payload") or fields.get("payload", b"")
             try:
