@@ -44,6 +44,12 @@ target_link_libraries(pulse-agent PRIVATE
     nlohmann_json::nlohmann_json
 )
 
+# ── Statically link C++ runtime to prevent GLIBCXX mismatch in minimal runtime images ──
+target_link_options(pulse-agent PRIVATE
+    -static-libstdc++
+    -static-libgcc
+)
+
 # ── Strict compiler warnings ──
 target_compile_options(pulse-agent PRIVATE
     -Wall -Wextra -Wpedantic -Werror
