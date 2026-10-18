@@ -123,7 +123,7 @@ def inject_metric(
     Returns the Redis stream entry ID.
     """
     import datetime
-    timestamp = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     payload = {
         "pipeline_id":   pipeline_id,
