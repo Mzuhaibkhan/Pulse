@@ -53,15 +53,16 @@ Usage:
 import logging
 import sys
 import uuid
-from typing import Any
+from typing import Any, MutableMapping
 
 import structlog
+from structlog.types import Processor
 import orjson
 
 
 # ── orjson-based renderer ──────────────────────────────────────────────────────
 
-def _orjson_renderer(logger: Any, method: str, event_dict: dict) -> str:  # noqa: ARG001
+def _orjson_renderer(logger: Any, method_name: str, event_dict: MutableMapping[str, Any]) -> str:  # noqa: ARG001
     """Render structlog event dict to a JSON string using orjson.
 
     orjson is 5–10× faster than stdlib json and handles datetime/UUID natively.
@@ -95,7 +96,7 @@ def configure_logging(log_level: str = "INFO", json_logs: bool = True) -> None:
     for noisy in ("uvicorn.access", "sqlalchemy.engine", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
-    shared_processors = [
+    shared_processors: list[Processor] = [
         # Adds log_level field
         structlog.stdlib.add_log_level,
         # Adds logger field from bound logger name
@@ -108,6 +109,7 @@ def configure_logging(log_level: str = "INFO", json_logs: bool = True) -> None:
         structlog.processors.format_exc_info,
     ]
 
+    processors: list[Processor]
     if json_logs:
         processors = shared_processors + [
             # Final renderer: orjson → JSON string
