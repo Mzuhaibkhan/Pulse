@@ -189,6 +189,7 @@ class TestFeatureEngine:
         # Now spike to 90%
         fv = engine.ingest(make_payload(cpu=90.0))
         # 5m avg should be much closer to 10 than 1m avg
+        assert fv is not None
         assert fv.cpu_5m_avg < fv.cpu_1m_avg
 
     def test_mem_30s_delta_detects_memory_leak(self):
@@ -215,6 +216,7 @@ class TestFeatureEngine:
         for _ in range(FeatureEngine.MIN_SAMPLES + 5):
             engine.ingest(make_payload(container_id="A", cpu=90.0))
         # Container B: low CPU, inserted fewer samples (should be in warmup)
+        result_b = None
         for _ in range(FeatureEngine.MIN_SAMPLES - 1):
             result_b = engine.ingest(make_payload(container_id="B", cpu=10.0))
         # B should still be in warmup
@@ -222,6 +224,7 @@ class TestFeatureEngine:
 
         # A should not be contaminated by B
         fv_a = engine.ingest(make_payload(container_id="A", cpu=90.0))
+        assert fv_a is not None
         assert fv_a.cpu_1m_avg > 80.0  # Still reflects A's high CPU
 
     def test_isolation_between_pipelines(self):
@@ -233,6 +236,8 @@ class TestFeatureEngine:
             engine.ingest(make_payload(pipeline_id="pipe-B", container_id="c1", cpu=5.0))
         fv_a = engine.ingest(make_payload(pipeline_id="pipe-A", container_id="c1", cpu=80.0))
         fv_b = engine.ingest(make_payload(pipeline_id="pipe-B", container_id="c1", cpu=5.0))
+        assert fv_a is not None
+        assert fv_b is not None
         assert fv_a.cpu_1m_avg > 70.0
         assert fv_b.cpu_1m_avg < 10.0
 
