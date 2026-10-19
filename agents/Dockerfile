@@ -61,13 +61,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy compiled binary from builder
 COPY --from=builder /build/build/pulse-agent /usr/local/bin/pulse-agent
 
+# Smoke test in runtime image to verify all shared library symbols resolve
+RUN pulse-agent --version
+
 # Health file lives in /tmp (already exists in Debian)
 # Non-root user for security — runs without shell or home directory
 RUN useradd -r -s /bin/false pulse
 USER pulse
 
 ENTRYPOINT ["pulse-agent"]
-CMD ["--help"]
+CMD []
 
 # ── Labels (used by the agent's self-exclusion filter) ──
 LABEL maintainer="Pulse Team"
