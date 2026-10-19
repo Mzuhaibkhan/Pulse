@@ -124,8 +124,8 @@ bool RedisPublisher::connect() {
 
 bool     RedisPublisher::is_connected()      const { return context_ != nullptr && context_->err == 0; }
 size_t   RedisPublisher::get_buffer_size()    const { return publish_buffer_.size(); }
-uint64_t RedisPublisher::get_published_count() const { return published_count_; }
-uint64_t RedisPublisher::get_dropped_count()   const { return dropped_count_; }
+std::uint64_t RedisPublisher::get_published_count() const { return published_count_; }
+std::uint64_t RedisPublisher::get_dropped_count()   const { return dropped_count_; }
 
 // ═══════════════════════════════════════════════════════════════════
 // publish_batch  (Phase 4.2 — primary API)

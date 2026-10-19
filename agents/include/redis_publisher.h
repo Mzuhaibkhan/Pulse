@@ -7,6 +7,7 @@
 #include <chrono>
 #include <hiredis/hiredis.h>
 #include "metric_parser.h"
+using namespace std;
 
 // ═══════════════════════════════════════════════════════════════════
 // RedisPublisher — Publishes metric payloads to Redis Streams (XADD)
@@ -130,10 +131,10 @@ public:
     size_t get_buffer_size() const;
 
     /** Total successfully published payloads since construction. */
-    uint64_t get_published_count() const;
+    std::uint64_t get_published_count() const;
 
     /** Total dropped payloads (buffer overflow) since construction. */
-    uint64_t get_dropped_count() const;
+    std::uint64_t get_dropped_count() const;
 
 private:
     // ── Configuration ──
@@ -154,8 +155,8 @@ private:
     std::deque<std::string> publish_buffer_;
 
     // ── Statistics ──
-    uint64_t published_count_;
-    uint64_t dropped_count_;
+    std::uint64_t published_count_;
+    std::uint64_t dropped_count_;
 
     // ── Reconnection Backoff ──
     int backoff_ms_;
