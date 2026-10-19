@@ -1,0 +1,19 @@
+{
+    "configurations": [
+        {
+            "name": "Docker / Linux Agent",
+            "includePath": [
+                "${workspaceFolder}/agents/include",
+                "${workspaceFolder}/agents/src"
+            ],
+            "defines": [
+                "_GNU_SOURCE",
+                "PULSE_AGENT_VERSION=\"1.0.0\""
+            ],
+            "cStandard": "c17",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "linux-gcc-x64"
+        }
+    ],
+    "version": 4
+}
