@@ -122,8 +122,9 @@ jobs:
       - name: Start Docker Compose stack
         run: |
           cd infrastructure
-          docker compose up -d --wait
-        timeout-minutes: 5
+          DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
+          DOCKER_GID=$DOCKER_GID docker compose up -d --wait
+        timeout-minutes: 8
 
       - name: Wait for backend health
         run: |
