@@ -85,6 +85,8 @@ services:
       - LOG_FORMAT=json
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro  # Read-only Docker socket
+    group_add:
+      - "${DOCKER_GID:-999}"
     depends_on:
       redis:
         condition: service_healthy                    # Wait for Redis PONG
@@ -202,11 +204,11 @@ services:
       com.pulse.role: infrastructure
       com.pulse.component: management-console
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000"]
-      interval: 30s
+      test: ["CMD", "curl", "-sf", "http://localhost:3000"]
+      interval: 10s
       timeout: 5s
-      retries: 3
-      start_period: 15s                                 # Next.js needs a moment to start
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
     networks:
       - pulse-net
