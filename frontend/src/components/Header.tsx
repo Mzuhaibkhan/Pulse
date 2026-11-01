@@ -1,16 +1,9 @@
 'use client';
 
 /**
- * Pulse Dashboard — Top Header Bar
- *
- * Sticky 56px header with three sections:
- *   Left   — "Pulse" wordmark + version badge
- *   Center — Fleet health summary pills (🟢 N Healthy, 🟡 N Transient, 🔴 N At-Risk)
- *   Right  — <ConnectionIndicator> + last-updated timestamp
- *
- * Data sources:
- *   useFleetStore().getFleetHealth() — live container counts per state
- *   useFleetStore().lastUpdated      — ISO timestamp of most recent metric
+ * Pulse Dashboard — Architectural Header Bar
+ * Polite Chaos Aesthetic: Monochromatic soot background, uppercase Big Shoulders Display wordmark,
+ * high-contrast health capsules, and live telemetry ticker.
  */
 
 import { useFleetStore }        from '@/stores/fleetStore';
@@ -37,94 +30,123 @@ export default function Header({ wsStatus, messageCount }: HeaderProps) {
         position:        'sticky',
         top:             0,
         zIndex:          40,
-        height:          '56px',
+        height:          '64px',
         display:         'flex',
         alignItems:      'center',
         justifyContent:  'space-between',
-        padding:         '0 1.5rem',
-        backgroundColor: 'color-mix(in srgb, var(--pulse-base) 85%, transparent)',
-        backdropFilter:  'blur(16px)',
-        WebkitBackdropFilter: 'blur(16px)',
-        borderBottom:    '1px solid rgba(255, 255, 255, 0.05)',
+        padding:         '0 2rem',
+        backgroundColor: 'var(--pulse-surface)',
+        borderBottom:    '1px solid var(--pulse-border)',
+        boxShadow:       '0 4px 20px rgba(0, 0, 0, 0.4)',
       }}
     >
-      {/* ── Left: Wordmark ── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-        <span
-          style={{
-            fontSize:   '1.1rem',
-            fontWeight: 700,
-            color:      'var(--pulse-text)',
-            letterSpacing: '-0.02em',
-          }}
-        >
-          Pulse
-        </span>
-        <span
-          style={{
-            fontSize:        '10px',
-            fontWeight:      600,
-            color:           'var(--pulse-primary)',
-            backgroundColor: 'rgba(233, 69, 96, 0.12)',
-            border:          '1px solid rgba(233, 69, 96, 0.25)',
-            borderRadius:    '4px',
-            padding:         '1px 6px',
-            letterSpacing:   '0.05em',
-            fontFamily:      'var(--font-mono)',
-          }}
-        >
-          v1.0
-        </span>
-      </div>
-
-      {/* ── Center: Fleet Health Pills ── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-        <HealthPill
-          icon={STATE_ICONS[HealthState.HEALTHY]}
-          count={health.healthy}
-          label="Healthy"
-          color="var(--pulse-healthy)"
-          bgColor="rgba(166, 227, 161, 0.1)"
-          borderColor="rgba(166, 227, 161, 0.2)"
-        />
-        <HealthPill
-          icon={STATE_ICONS[HealthState.TRANSIENT_SPIKE]}
-          count={health.transient}
-          label="Transient"
-          color="var(--pulse-transient)"
-          bgColor="rgba(249, 226, 175, 0.1)"
-          borderColor="rgba(249, 226, 175, 0.2)"
-        />
-        <HealthPill
-          icon={STATE_ICONS[HealthState.IMPENDING_CRASH]}
-          count={health.danger}
-          label="At-Risk"
-          color="var(--pulse-danger)"
-          bgColor="rgba(233, 69, 96, 0.1)"
-          borderColor="rgba(233, 69, 96, 0.2)"
-        />
-      </div>
-
-      {/* ── Right: Connection + Timestamp ── */}
+      {/* ── Left: Wordmark & Classification ── */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-        {lastUpdated && (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem' }}>
           <span
             style={{
-              fontSize: '11px',
-              color:    'var(--pulse-muted)',
-              fontFamily: 'var(--font-mono)',
+              fontFamily:    '"Big Shoulders Display", sans-serif',
+              fontSize:      '2rem',
+              fontWeight:    900,
+              color:         'var(--base-100)',
+              letterSpacing: '-0.03em',
+              textTransform: 'uppercase',
+              lineHeight:    1,
             }}
           >
-            {formatTimeAgo(lastUpdated)}
+            PULSE
           </span>
+          <span
+            style={{
+              fontFamily:    '"Geist Mono", monospace',
+              fontSize:      '10px',
+              fontWeight:    600,
+              color:         'var(--base-500)',
+              backgroundColor: 'rgba(255, 110, 20, 0.12)',
+              border:        '1px solid rgba(255, 110, 20, 0.35)',
+              borderRadius:  '4px',
+              padding:       '2px 6px',
+              letterSpacing: '0.08em',
+            }}
+          >
+            DEPT // 101
+          </span>
+        </div>
+
+        <span
+          style={{
+            fontFamily:    '"Geist Mono", monospace',
+            fontSize:      '11px',
+            color:         'var(--base-300)',
+            letterSpacing: '0.05em',
+            display:       'none',
+          }}
+          className="header-tagline"
+        >
+          [ AUTONOMOUS REMEDIATION ]
+        </span>
+      </div>
+
+      {/* ── Center: Fleet Health Capsules ── */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <HealthPill
+          icon="●"
+          count={health.healthy}
+          label="OPTIMAL"
+          color="var(--pulse-healthy)"
+          bgColor="rgba(52, 211, 153, 0.08)"
+          borderColor="rgba(52, 211, 153, 0.25)"
+        />
+        <HealthPill
+          icon="▲"
+          count={health.transient}
+          label="TRANSIENT"
+          color="var(--pulse-transient)"
+          bgColor="rgba(251, 191, 36, 0.08)"
+          borderColor="rgba(251, 191, 36, 0.25)"
+        />
+        <HealthPill
+          icon="✕"
+          count={health.danger}
+          label="AT-RISK"
+          color="var(--pulse-danger)"
+          bgColor="rgba(255, 110, 20, 0.12)"
+          borderColor="rgba(255, 110, 20, 0.4)"
+          isAlert={health.danger > 0}
+        />
+      </div>
+
+      {/* ── Right: Connection + Last Synced ── */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
+        {lastUpdated && (
+          <div
+            style={{
+              display:       'flex',
+              alignItems:    'center',
+              gap:           '6px',
+              fontFamily:    '"Geist Mono", monospace',
+              fontSize:      '11px',
+              color:         'var(--base-300)',
+              letterSpacing: '0.04em',
+            }}
+          >
+            <span style={{ color: 'var(--base-300)' }}>SYNC:</span>
+            <span style={{ color: 'var(--base-100)' }}>{formatTimeAgo(lastUpdated)}</span>
+          </div>
         )}
         <ConnectionIndicator status={wsStatus} messageCount={messageCount} />
       </div>
+
+      <style>{`
+        @media (min-width: 1024px) {
+          .header-tagline { display: inline-block !important; }
+        }
+      `}</style>
     </header>
   );
 }
 
-// ── Sub-component: Fleet health pill ─────────────────────────────────────────
+// ── Sub-component: Health Pill ───────────────────────────────────────────────
 
 interface HealthPillProps {
   icon:        string;
@@ -133,28 +155,56 @@ interface HealthPillProps {
   color:       string;
   bgColor:     string;
   borderColor: string;
+  isAlert?:    boolean;
 }
 
-function HealthPill({ icon, count, label, color, bgColor, borderColor }: HealthPillProps) {
+function HealthPill({
+  icon,
+  count,
+  label,
+  color,
+  bgColor,
+  borderColor,
+  isAlert,
+}: HealthPillProps) {
   return (
     <div
       style={{
         display:         'flex',
         alignItems:      'center',
-        gap:             '5px',
-        padding:         '3px 10px',
+        gap:             '7px',
+        padding:         '4px 12px',
         borderRadius:    '999px',
         backgroundColor: bgColor,
         border:          `1px solid ${borderColor}`,
-        fontSize:        '12px',
-        fontWeight:      600,
-        color,
-        whiteSpace:      'nowrap',
+        animation:       isAlert ? 'pulseGlow 2s ease-in-out infinite' : undefined,
       }}
     >
-      <span style={{ fontSize: '10px' }}>{icon}</span>
-      <span style={{ fontFamily: 'var(--font-mono)' }}>{count}</span>
-      <span style={{ fontWeight: 400, color: 'var(--pulse-subtext)' }}>{label}</span>
+      <span style={{ fontSize: '9px', color }}>{icon}</span>
+      <span
+        style={{
+          fontFamily:    '"Geist Mono", monospace',
+          fontSize:      '13px',
+          fontWeight:    700,
+          color,
+          lineHeight:    1,
+        }}
+      >
+        {count}
+      </span>
+      <span
+        style={{
+          fontFamily:    '"PP Pangram Sans", sans-serif',
+          fontSize:      '10px',
+          fontWeight:    800,
+          letterSpacing: '0.06em',
+          color:         'var(--base-200)',
+          textTransform: 'uppercase',
+          lineHeight:    1,
+        }}
+      >
+        {label}
+      </span>
     </div>
   );
 }
