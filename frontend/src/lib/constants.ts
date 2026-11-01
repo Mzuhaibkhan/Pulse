@@ -1,8 +1,10 @@
 /**
  * Pulse Dashboard — Constants & Configuration
+ * Polite Chaos Aesthetic & Design System
  *
  * Color maps, buffer sizes, and chart configuration used across all components.
- * Import individual constants rather than the whole module to enable tree-shaking.
+ * Embodying the Polite Chaos palette:
+ *   Base 400 (#1a1614 soot), Base 100 (#e3e3db bone), Base 500 (#ff6e14 safety orange)
  */
 
 import { HealthState } from './types';
@@ -18,31 +20,32 @@ export const CHART_VISIBLE_POINTS = 100;
 /** Max action feed entries kept in memory */
 export const MAX_ACTIONS = 500;
 
-// ── ML State → Color Mappings ────────────────────────────────────────────────
+// ── ML State → Color Mappings (Polite Chaos Palette) ─────────────────────────
 
 /**
  * Hex colors for Recharts lines and React Flow edges.
- * Matches the Pulse design token palette.
+ * Matches the Polite Chaos palette:
+ * - Healthy:   #34d399 (vibrant emerald)
+ * - Transient: #fbbf24 (warm amber)
+ * - Danger:    #ff6e14 (Polite Chaos signature safety neon orange)
  */
 export const STATE_COLORS: Record<HealthState, string> = {
-  [HealthState.HEALTHY]:         '#a6e3a1',  // pulse-healthy  — green
-  [HealthState.TRANSIENT_SPIKE]: '#f9e2af',  // pulse-transient — amber
-  [HealthState.IMPENDING_CRASH]: '#e94560',  // pulse-danger    — red
+  [HealthState.HEALTHY]:         '#34d399',  // Emerald / calm
+  [HealthState.TRANSIENT_SPIKE]: '#fbbf24',  // Amber / caution
+  [HealthState.IMPENDING_CRASH]: '#ff6e14',  // Polite Chaos safety neon orange
 };
 
 /**
  * Tailwind background classes for state-colored elements.
- * Used on badges, cards, and highlight borders.
  */
 export const STATE_BG_CLASSES: Record<HealthState, string> = {
-  [HealthState.HEALTHY]:         'bg-pulse-healthy/20 text-pulse-healthy border-pulse-healthy/30',
-  [HealthState.TRANSIENT_SPIKE]: 'bg-pulse-transient/20 text-pulse-transient border-pulse-transient/30',
-  [HealthState.IMPENDING_CRASH]: 'bg-pulse-danger/20 text-pulse-danger border-pulse-danger/30',
+  [HealthState.HEALTHY]:         'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+  [HealthState.TRANSIENT_SPIKE]: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+  [HealthState.IMPENDING_CRASH]: 'bg-[#ff6e14]/20 text-[#ff6e14] border-[#ff6e14]/40',
 };
 
 /**
- * CSS class names (defined in globals.css) for status dots with glows.
- * Used in FleetOverview cards, topology nodes, and StatusBadge.
+ * CSS class names for status dots with glows.
  */
 export const STATE_DOT_CLASSES: Record<HealthState, string> = {
   [HealthState.HEALTHY]:         'status-dot status-dot-healthy',
@@ -52,15 +55,14 @@ export const STATE_DOT_CLASSES: Record<HealthState, string> = {
 
 /**
  * Human-readable labels for each health state.
- * Displayed in badges, tooltips, and the action feed.
  */
 export const STATE_LABELS: Record<HealthState, string> = {
-  [HealthState.HEALTHY]:         'Healthy',
+  [HealthState.HEALTHY]:         'Optimal',
   [HealthState.TRANSIENT_SPIKE]: 'Transient Spike',
   [HealthState.IMPENDING_CRASH]: 'Impending Crash',
 };
 
-/** Emoji indicators for quick visual scanning in the header fleet summary */
+/** Emoji / symbol indicators for header fleet summary */
 export const STATE_ICONS: Record<HealthState, string> = {
   [HealthState.HEALTHY]:         '🟢',
   [HealthState.TRANSIENT_SPIKE]: '🟡',
@@ -69,40 +71,28 @@ export const STATE_ICONS: Record<HealthState, string> = {
 
 // ── Environment Tag Colors ───────────────────────────────────────────────────
 
-/**
- * Tailwind classes for pipeline environment badges.
- * production = red (high stakes), staging = amber (caution), development = blue (safe)
- */
 export const ENV_COLORS: Record<string, string> = {
-  production:  'bg-pulse-danger/15 text-pulse-danger border border-pulse-danger/30',
-  staging:     'bg-pulse-transient/15 text-pulse-transient border border-pulse-transient/30',
-  development: 'bg-pulse-blue/15 text-pulse-blue border border-pulse-blue/30',
+  production:  'bg-[#ff6e14]/15 text-[#ff6e14] border border-[#ff6e14]/30',
+  staging:     'bg-amber-500/15 text-amber-400 border border-amber-500/30',
+  development: 'bg-[#2f72a9]/20 text-[#60a5fa] border border-[#2f72a9]/40',
 };
 
 // ── Action Result Colors ─────────────────────────────────────────────────────
 
-/**
- * Tailwind left-border classes for action feed entries.
- * Provides at-a-glance result status without reading the text.
- */
 export const ACTION_RESULT_COLORS: Record<string, string> = {
-  success:    'border-l-4 border-pulse-healthy',
-  failed:     'border-l-4 border-pulse-danger',
-  suppressed: 'border-l-4 border-pulse-transient',
-  cooldown:   'border-l-4 border-pulse-muted',
+  success:    'border-l-2 border-[#34d399]',
+  failed:     'border-l-2 border-[#ff6e14]',
+  suppressed: 'border-l-2 border-[#fbbf24]',
+  cooldown:   'border-l-2 border-[#8c7e77]',
 };
 
-// ── Chart Colors ─────────────────────────────────────────────────────────────
+// ── Chart Colors (Polite Chaos High-Contrast Telemetry) ───────────────────────
 
-/**
- * Hex colors for Recharts AreaChart/LineChart series.
- * Color-coded by metric type for consistent identification.
- */
 export const CHART_COLORS = {
-  cpu:        '#e94560',   // Pulse brand red — CPU is the primary stress indicator
-  memory:     '#89b4fa',   // Blue — memory (calmer than CPU)
-  network_rx: '#a6e3a1',   // Green — inbound traffic
-  network_tx: '#cba6f7',   // Lavender — outbound traffic
+  cpu:        '#ff6e14',   // Signature safety orange (primary stress / crash indicator)
+  memory:     '#2f72a9',   // Polite Chaos slate cobalt
+  network_rx: '#34d399',   // Neon emerald inbound
+  network_tx: '#a855f7',   // Electric purple outbound
 } as const;
 
 // ── WebSocket Configuration ──────────────────────────────────────────────────
