@@ -2,18 +2,8 @@
 
 /**
  * Pulse Dashboard — Interactive Topology Graph
- *
- * React Flow directed graph: pipelines → containers with live health coloring.
- * Pipeline nodes on the left, container nodes on the right, animated edges.
- *
- * Features:
- *   - MiniMap (dark themed, bottom-right)
- *   - Controls (zoom in/out, fit view)
- *   - Background dot grid
- *   - fitView on mount — auto-zooms to show all nodes
- *   - nodesDraggable — users can rearrange layout
- *   - Edges animated and colored by container health state
- *   - Node selection callbacks to MetricCharts
+ * Polite Chaos Aesthetic: Architectural nodes, high-contrast typography,
+ * animated energetic flow edges, and tactile mini-map.
  */
 
 import { useCallback, useMemo }          from 'react';
@@ -40,51 +30,69 @@ interface TopologyGraphProps {
   onContainerSelect?: (pipelineId: string, containerId: string) => void;
 }
 
-// ── Custom Node: Pipeline ─────────────────────────────────────────────────────
+// ── Custom Node: Pipeline Node ────────────────────────────────────────────────
 
 function PipelineNode({ data }: { data: TopologyNodeData }) {
-  const healthColor =
-    data.health === HealthState.IMPENDING_CRASH ? '#e94560' :
-    data.health === HealthState.TRANSIENT_SPIKE  ? '#f9e2af' : '#a6e3a1';
+  const healthColor = STATE_COLORS[data.health];
 
   return (
     <div
       className="pulse-pipeline-node"
-      style={{ borderColor: healthColor }}
+      style={{ borderLeft: `3px solid ${healthColor}` }}
     >
-      <Handle type="source" position={Position.Right} style={{ background: healthColor, border: 'none' }} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={{ background: healthColor, width: 8, height: 8, border: 'none' }}
+      />
 
-      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--pulse-text)', marginBottom: '4px' }}>
-        {data.label}
-      </div>
-
-      {data.environment && (
-        <div
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+        <span
           style={{
-            display:         'inline-block',
-            fontSize:        '10px',
-            fontWeight:      600,
-            padding:         '1px 7px',
-            borderRadius:    '999px',
-            backgroundColor: 'rgba(255,255,255,0.06)',
-            color:           'var(--pulse-subtext)',
-            marginBottom:    '4px',
-            textTransform:   'uppercase',
-            letterSpacing:   '0.06em',
+            fontFamily:    '"Big Shoulders Display", sans-serif',
+            fontSize:      '15px',
+            fontWeight:    900,
+            color:         'var(--base-100)',
+            textTransform: 'uppercase',
+            letterSpacing: '0.02em',
           }}
         >
-          {data.environment}
-        </div>
-      )}
+          {data.label}
+        </span>
+        {data.environment && (
+          <span
+            style={{
+              fontFamily:    '"Geist Mono", monospace',
+              fontSize:      '9px',
+              fontWeight:    700,
+              padding:       '2px 6px',
+              borderRadius:  '3px',
+              backgroundColor: 'rgba(227, 227, 219, 0.08)',
+              color:         'var(--base-200)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.08em',
+            }}
+          >
+            {data.environment}
+          </span>
+        )}
+      </div>
 
-      <div style={{ fontSize: '11px', color: 'var(--pulse-muted)' }}>
-        {data.container_count} container{data.container_count !== 1 ? 's' : ''}
+      <div
+        style={{
+          fontFamily:    '"Geist Mono", monospace',
+          fontSize:      '11px',
+          color:         'var(--base-300)',
+          letterSpacing: '0.04em',
+        }}
+      >
+        {data.container_count} CONTAINER{data.container_count !== 1 ? 'S' : ''}
       </div>
     </div>
   );
 }
 
-// ── Custom Node: Container ────────────────────────────────────────────────────
+// ── Custom Node: Container Node ───────────────────────────────────────────────
 
 function ContainerNode({
   data,
@@ -101,56 +109,95 @@ function ContainerNode({
       className="pulse-container-node"
       data-state={stateNum}
       style={{
-        outline: selected ? `2px solid ${borderColor}` : 'none',
+        outline: selected ? `2px solid var(--base-500)` : 'none',
         outlineOffset: '2px',
       }}
     >
-      <Handle type="target" position={Position.Left} style={{ background: borderColor, border: 'none' }} />
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={{ background: borderColor, width: 8, height: 8, border: 'none' }}
+      />
 
-      {/* Container name */}
+      {/* Container identifier */}
       <div
         style={{
-          fontSize:   '12px',
-          fontWeight: 600,
-          color:      'var(--pulse-text)',
-          fontFamily: 'var(--font-mono)',
-          marginBottom: '6px',
-          whiteSpace:   'nowrap',
-          overflow:     'hidden',
-          textOverflow: 'ellipsis',
-          maxWidth:     '160px',
+          fontFamily:    '"Geist Mono", monospace',
+          fontSize:      '12px',
+          fontWeight:    700,
+          color:         'var(--base-100)',
+          marginBottom:  '6px',
+          whiteSpace:    'nowrap',
+          overflow:      'hidden',
+          textOverflow:  'ellipsis',
+          maxWidth:      '165px',
         }}
       >
         {shortId(data.label)}
       </div>
 
-      {/* CPU + Memory */}
+      {/* Telemetry metrics */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
         {data.cpu !== undefined && (
-          <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#e94560' }}>
+          <span
+            style={{
+              fontFamily:    '"Geist Mono", monospace',
+              fontSize:      '11px',
+              fontWeight:    600,
+              color:         data.cpu > 85 ? 'var(--base-500)' : 'var(--base-200)',
+            }}
+          >
             CPU {formatPercent(data.cpu)}
           </span>
         )}
         {data.memory !== undefined && (
-          <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#89b4fa' }}>
+          <span
+            style={{
+              fontFamily: '"Geist Mono", monospace',
+              fontSize:   '11px',
+              color:      'var(--base-300)',
+            }}
+          >
             {formatMB(data.memory)}
           </span>
         )}
       </div>
 
-      {/* Health dot + confidence */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-        <span
-          style={{
-            width: '8px', height: '8px',
-            borderRadius: '50%',
-            backgroundColor: borderColor,
-            display: 'inline-block',
-            flexShrink: 0,
-          }}
-        />
+      {/* Health status & Confidence */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <span
+            style={{
+              width:           '6px',
+              height:          '6px',
+              borderRadius:    '50%',
+              backgroundColor: borderColor,
+              display:         'inline-block',
+              flexShrink:      0,
+            }}
+          />
+          <span
+            style={{
+              fontFamily:    '"PP Pangram Sans", sans-serif',
+              fontSize:      '10px',
+              fontWeight:    800,
+              textTransform: 'uppercase',
+              color:         borderColor,
+              letterSpacing: '0.04em',
+            }}
+          >
+            {stateNum === 0 ? 'Optimal' : stateNum === 1 ? 'Spike' : 'Crash'}
+          </span>
+        </div>
+
         {data.confidence !== undefined && (
-          <span style={{ fontSize: '10px', color: 'var(--pulse-muted)', fontFamily: 'var(--font-mono)' }}>
+          <span
+            style={{
+              fontFamily: '"Geist Mono", monospace',
+              fontSize:   '10px',
+              color:      'var(--base-300)',
+            }}
+          >
             {Math.round(data.confidence * 100)}%
           </span>
         )}
@@ -164,12 +211,9 @@ const NODE_TYPES: NodeTypes = {
   containerNode: ContainerNode,
 };
 
-// ── Main Component ────────────────────────────────────────────────────────────
-
 export default function TopologyGraph({ onContainerSelect }: TopologyGraphProps) {
   const pipelines = useFleetStore((s) => s.pipelines);
 
-  // Build React Flow nodes and edges from the store
   const { nodes, edges } = useMemo(() => {
     const nodes: Node[] = [];
     const edges: Edge[] = [];
@@ -179,7 +223,6 @@ export default function TopologyGraph({ onContainerSelect }: TopologyGraphProps)
     for (const pipeline of pipelines.values()) {
       const pid = pipeline.config.pipeline_id;
 
-      // Pipeline node
       nodes.push({
         id:       `pipeline-${pid}`,
         type:     'pipelineNode',
@@ -198,13 +241,12 @@ export default function TopologyGraph({ onContainerSelect }: TopologyGraphProps)
         const cid = container.container_id;
         const nodeId = `container-${cid}`;
 
-        // Container node
         nodes.push({
           id:       nodeId,
           type:     'containerNode',
           position: {
-            x: 400,
-            y: pipelineIndex * 220 + containerIndex * 110,
+            x: 420,
+            y: pipelineIndex * 220 + containerIndex * 115,
           },
           data: {
             label:      container.container_name || cid,
@@ -216,13 +258,12 @@ export default function TopologyGraph({ onContainerSelect }: TopologyGraphProps)
           } satisfies TopologyNodeData,
         });
 
-        // Animated edge: pipeline → container, colored by container health
         edges.push({
           id:       `edge-${pid}-${cid}`,
           source:   `pipeline-${pid}`,
           target:   nodeId,
           animated: true,
-          style:    { stroke: STATE_COLORS[container.health], strokeWidth: 2 },
+          style:    { stroke: STATE_COLORS[container.health], strokeWidth: 1.5 },
         });
 
         containerIndex++;
@@ -237,10 +278,7 @@ export default function TopologyGraph({ onContainerSelect }: TopologyGraphProps)
   const onNodeClick = useCallback(
     (_: React.MouseEvent, node: Node) => {
       if (node.type === 'containerNode' && onContainerSelect) {
-        // Extract pipeline_id and container_id from the node id
-        // node.id = "container-<container_id>"
         const cid = node.id.replace('container-', '');
-        // Find which pipeline owns this container
         for (const pipeline of pipelines.values()) {
           if (pipeline.containers.has(cid)) {
             onContainerSelect(pipeline.config.pipeline_id, cid);
@@ -260,11 +298,13 @@ export default function TopologyGraph({ onContainerSelect }: TopologyGraphProps)
           display:        'flex',
           alignItems:     'center',
           justifyContent: 'center',
-          color:          'var(--pulse-muted)',
-          fontSize:       '14px',
+          color:          'var(--base-300)',
+          fontFamily:     '"Geist Mono", monospace',
+          fontSize:       '12px',
+          letterSpacing:  '0.05em',
         }}
       >
-        No topology data — connect a pipeline agent to see the graph.
+        [ NO TOPOLOGY STREAM AVAILABLE ]
       </div>
     );
   }
@@ -285,17 +325,17 @@ export default function TopologyGraph({ onContainerSelect }: TopologyGraphProps)
       <MiniMap
         nodeColor={(n) => {
           const data = n.data as TopologyNodeData;
-          return STATE_COLORS[data.health] ?? '#585b70';
+          return STATE_COLORS[data.health] ?? '#8c7e77';
         }}
-        maskColor="rgba(26, 26, 46, 0.7)"
+        maskColor="rgba(18, 15, 14, 0.75)"
         style={{ background: 'var(--pulse-surface)' }}
       />
       <Controls showInteractive={false} />
       <Background
         variant={BackgroundVariant.Dots}
-        gap={20}
+        gap={22}
         size={1}
-        color="rgba(255,255,255,0.04)"
+        color="rgba(227, 227, 219, 0.06)"
       />
     </ReactFlow>
   );
