@@ -2,20 +2,13 @@
 
 /**
  * Pulse Dashboard — Pipeline Detail Drill-Down View
- *
- * Detailed view of a single pipeline with 4 sections:
- *   1. Pipeline Header — name, env, host, aggregate health, back button
- *   2. Container Table — sortable rows with health, CPU, memory, last-updated
- *   3. Selected Container Charts — MetricCharts for chosen container
- *   4. Pipeline Action Feed — ActionFeed filtered to this pipeline
- *
- * Props:
- *   pipelineId — from URL params (e.g. /pipeline/dev-local)
+ * Polite Chaos Aesthetic: Editorial layout, high-impact headings,
+ * tactile data tables with mono metrics, and responsive telemetry drilldown.
  */
 
 import { useState }        from 'react';
 import { useRouter }       from 'next/navigation';
-import { ArrowLeft, Container, Server } from 'lucide-react';
+import { ArrowLeft, Layers, Server, Activity } from 'lucide-react';
 
 import { useFleetStore }   from '@/stores/fleetStore';
 import MetricCharts        from './MetricCharts';
@@ -23,7 +16,7 @@ import ActionFeed          from './ActionFeed';
 import StatusBadge         from './StatusBadge';
 import EmptyState          from './EmptyState';
 import { HealthState, type ContainerState } from '@/lib/types';
-import { STATE_COLORS, ENV_COLORS } from '@/lib/constants';
+import { STATE_COLORS }    from '@/lib/constants';
 import {
   formatPercent,
   formatMB,
@@ -40,7 +33,6 @@ export default function PipelineDetail({ pipelineId }: PipelineDetailProps) {
   const pipeline = useFleetStore((s) => s.getPipeline(pipelineId));
   const [selectedContainerId, setSelectedContainerId] = useState<string | null>(null);
 
-  // ── Pipeline not found ────────────────────────────────────────────────
   if (!pipeline) {
     return (
       <div
@@ -50,27 +42,33 @@ export default function PipelineDetail({ pipelineId }: PipelineDetailProps) {
           alignItems:     'center',
           justifyContent: 'center',
           height:         '60vh',
-          gap:            '1rem',
+          gap:            '1.25rem',
+          textAlign:      'center',
         }}
       >
-        <div style={{ fontSize: '3rem' }}>🔍</div>
-        <p style={{ color: 'var(--pulse-subtext)', fontSize: '1rem' }}>
-          Pipeline <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--pulse-primary)' }}>{pipelineId}</code> not found
+        <span
+          style={{
+            fontFamily:    '"Big Shoulders Display", sans-serif',
+            fontSize:      '5rem',
+            fontWeight:    900,
+            color:         'var(--base-500)',
+            lineHeight:    1,
+          }}
+        >
+          404
+        </span>
+        <p style={{ color: 'var(--base-200)', fontSize: '1rem', fontFamily: '"Geist Mono", monospace' }}>
+          PIPELINE <span style={{ color: 'var(--base-500)' }}>[{pipelineId}]</span> NOT LOCATED
         </p>
         <button
           onClick={() => router.push('/')}
-          style={{
-            padding:         '8px 20px',
-            backgroundColor: 'var(--pulse-primary)',
-            color:           '#fff',
-            border:          'none',
-            borderRadius:    '8px',
-            fontSize:        '14px',
-            fontWeight:      600,
-            cursor:          'pointer',
-          }}
+          className="pc-button"
+          style={{ marginTop: '0.5rem' }}
         >
-          ← Back to Dashboard
+          <span className="pc-button-icon">
+            <ArrowLeft size={10} />
+          </span>
+          <span>RETURN TO FLEET RADAR</span>
         </button>
       </div>
     );
@@ -78,104 +76,170 @@ export default function PipelineDetail({ pipelineId }: PipelineDetailProps) {
 
   const { config, aggregate_health, containers, container_count } = pipeline;
   const containerList = Array.from(containers.values());
-
-  // Auto-select first container if none selected
   const effectiveSelected = selectedContainerId ?? containerList[0]?.container_id ?? null;
-
-  // Environment badge style
   const envStyle = getEnvStyle(config.environment);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
 
-      {/* ── Section 1: Pipeline Header ── */}
+      {/* ── Section 1: Editorial Header Card ── */}
       <div
-        className="glass-card"
-        style={{ padding: '1.25rem 1.5rem' }}
+        style={{
+          backgroundColor: 'var(--pulse-surface)',
+          border:          '1px solid var(--pulse-border)',
+          borderRadius:    '12px',
+          padding:         '1.75rem 2rem',
+        }}
       >
-        {/* Back button */}
+        {/* Back Link */}
         <button
           onClick={() => router.push('/')}
           style={{
-            display:    'flex',
-            alignItems: 'center',
-            gap:        '5px',
-            background: 'none',
-            border:     'none',
-            color:      'var(--pulse-muted)',
-            fontSize:   '13px',
-            cursor:     'pointer',
-            padding:    '0 0 0.75rem 0',
-            fontFamily: 'inherit',
+            display:         'inline-flex',
+            alignItems:      'center',
+            gap:             '6px',
+            background:      'none',
+            border:          'none',
+            color:           'var(--base-300)',
+            fontFamily:      '"Geist Mono", monospace',
+            fontSize:        '11px',
+            fontWeight:      600,
+            letterSpacing:   '0.06em',
+            textTransform:   'uppercase',
+            cursor:          'pointer',
+            padding:         '0 0 1rem 0',
+            transition:      'color 0.15s ease',
           }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--pulse-text)')}
-          onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--pulse-muted)')}
+          onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--base-500)')}
+          onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--base-300)')}
         >
-          <ArrowLeft size={14} />
-          Back to Dashboard
+          <ArrowLeft size={12} />
+          <span>[ BACK TO RADAR ]</span>
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-          {/* Left: name + metadata */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1.5rem' }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.5rem' }}>
-              <h1 style={{ fontSize: '1.375rem', fontWeight: 800, color: 'var(--pulse-text)', margin: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '0.5rem' }}>
+              <h1
+                style={{
+                  fontFamily:    '"Big Shoulders Display", sans-serif',
+                  fontSize:      '2.25rem',
+                  fontWeight:    900,
+                  color:         'var(--base-100)',
+                  letterSpacing: '-0.02em',
+                  textTransform: 'uppercase',
+                  margin:        0,
+                  lineHeight:    1,
+                }}
+              >
                 {config.display_name}
               </h1>
               <span className="env-tag" style={envStyle}>
                 {config.environment}
               </span>
             </div>
-            <div style={{ display: 'flex', gap: '1.5rem', fontSize: '12px', color: 'var(--pulse-muted)' }}>
+
+            <div
+              style={{
+                display:       'flex',
+                gap:           '1.5rem',
+                fontFamily:    '"Geist Mono", monospace',
+                fontSize:      '12px',
+                color:         'var(--base-300)',
+              }}
+            >
               <span>
-                <strong style={{ color: 'var(--pulse-subtext)' }}>Host:</strong>{' '}
-                <span style={{ fontFamily: 'var(--font-mono)' }}>{config.host}:{config.port}</span>
+                HOST: <strong style={{ color: 'var(--base-100)' }}>{config.host}:{config.port}</strong>
               </span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Container size={12} />
-                {container_count} container{container_count !== 1 ? 's' : ''}
+              <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <Layers size={12} />
+                <span>{container_count} CONTAINER{container_count !== 1 ? 'S' : ''}</span>
               </span>
             </div>
           </div>
 
-          {/* Right: aggregate health */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+            <span
+              style={{
+                fontFamily:    '"Geist Mono", monospace',
+                fontSize:      '10px',
+                color:         'var(--base-300)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.08em',
+              }}
+            >
+              AGGREGATE STATUS
+            </span>
             <StatusBadge health={aggregate_health} size="lg" />
           </div>
         </div>
       </div>
 
-      {/* ── Section 2: Container Table ── */}
-      <div className="glass-card" style={{ overflow: 'hidden' }}>
-        <div style={{ padding: '1rem 1.25rem 0.75rem' }}>
-          <h2 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--pulse-text)', margin: 0 }}>
-            Containers
+      {/* ── Section 2: Container Matrix Table ── */}
+      <div
+        style={{
+          backgroundColor: 'var(--pulse-surface)',
+          border:          '1px solid var(--pulse-border)',
+          borderRadius:    '12px',
+          overflow:        'hidden',
+        }}
+      >
+        <div
+          style={{
+            padding:        '1.25rem 1.5rem 0.75rem',
+            borderBottom:   '1px solid var(--pulse-border)',
+            display:        'flex',
+            justifyContent: 'space-between',
+            alignItems:     'center',
+          }}
+        >
+          <h2
+            style={{
+              fontFamily:    '"Big Shoulders Display", sans-serif',
+              fontSize:      '1.3rem',
+              fontWeight:    900,
+              color:         'var(--base-100)',
+              letterSpacing: '-0.02em',
+              margin:        0,
+              textTransform: 'uppercase',
+            }}
+          >
+            CONTAINER INVENTORY
           </h2>
+          <span
+            style={{
+              fontFamily:    '"Geist Mono", monospace',
+              fontSize:      '11px',
+              color:         'var(--base-300)',
+            }}
+          >
+            SELECT CONTAINER TO INSPECT TELEMETRY
+          </span>
         </div>
 
         {containerList.length === 0 ? (
           <EmptyState
             icon={<Server size={32} />}
-            title="No containers yet"
-            description="Waiting for telemetry data from this pipeline's agent."
+            title="No containers connected"
+            description="Waiting for agent telemetry registration from this pipeline."
           />
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  {['Name', 'Health', 'CPU', 'Memory', 'Last Updated', ''].map((col) => (
+                <tr style={{ borderBottom: '1px solid rgba(227, 227, 219, 0.08)', backgroundColor: 'rgba(227, 227, 219, 0.02)' }}>
+                  {['CONTAINER ID', 'HEALTH', 'CPU LOAD', 'MEMORY ALLOCATION', 'LAST SYNC', 'ACTION'].map((col) => (
                     <th
                       key={col}
                       style={{
-                        padding:   '0.625rem 1rem',
-                        textAlign: 'left',
-                        fontSize:  '11px',
-                        fontWeight: 600,
-                        color:     'var(--pulse-muted)',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
-                        whiteSpace: 'nowrap',
+                        padding:       '0.75rem 1.25rem',
+                        textAlign:     'left',
+                        fontFamily:    '"Geist Mono", monospace',
+                        fontSize:      '10px',
+                        fontWeight:    700,
+                        color:         'var(--base-300)',
+                        letterSpacing: '0.08em',
+                        whiteSpace:    'nowrap',
                       }}
                     >
                       {col}
@@ -198,9 +262,16 @@ export default function PipelineDetail({ pipelineId }: PipelineDetailProps) {
         )}
       </div>
 
-      {/* ── Section 3: Selected Container Charts ── */}
+      {/* ── Section 3: Telemetry Visualizer ── */}
       {effectiveSelected && (
-        <div className="glass-card" style={{ padding: '1.25rem' }}>
+        <div
+          style={{
+            backgroundColor: 'var(--pulse-surface)',
+            border:          '1px solid var(--pulse-border)',
+            borderRadius:    '12px',
+            padding:         '1.5rem',
+          }}
+        >
           <MetricCharts
             pipelineId={pipelineId}
             containerId={effectiveSelected}
@@ -208,11 +279,39 @@ export default function PipelineDetail({ pipelineId }: PipelineDetailProps) {
         </div>
       )}
 
-      {/* ── Section 4: Pipeline-filtered Action Feed ── */}
-      <div className="glass-card" style={{ padding: '1.25rem' }}>
-        <h2 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--pulse-text)', margin: '0 0 0.875rem 0' }}>
-          Action History
-        </h2>
+      {/* ── Section 4: Pipeline Remediation Feed ── */}
+      <div
+        style={{
+          backgroundColor: 'var(--pulse-surface)',
+          border:          '1px solid var(--pulse-border)',
+          borderRadius:    '12px',
+          padding:         '1.5rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+          <h2
+            style={{
+              fontFamily:    '"Big Shoulders Display", sans-serif',
+              fontSize:      '1.3rem',
+              fontWeight:    900,
+              color:         'var(--base-100)',
+              letterSpacing: '-0.02em',
+              margin:        0,
+              textTransform: 'uppercase',
+            }}
+          >
+            PIPELINE REMEDIATION HISTORY
+          </h2>
+          <span
+            style={{
+              fontFamily:    '"Geist Mono", monospace',
+              fontSize:      '11px',
+              color:         'var(--base-300)',
+            }}
+          >
+            [ FILTERED: {pipelineId} ]
+          </span>
+        </div>
         <ActionFeed pipelineFilter={pipelineId} maxItems={30} />
       </div>
     </div>
@@ -238,94 +337,108 @@ function ContainerRow({
     <tr
       onClick={onClick}
       style={{
-        borderBottom:    '1px solid rgba(255,255,255,0.04)',
+        borderBottom:    '1px solid rgba(227, 227, 219, 0.05)',
         cursor:          'pointer',
         backgroundColor: isSelected
-          ? `${healthColor}12`
+          ? 'rgba(255, 110, 20, 0.08)'
           : isDanger
-          ? 'rgba(233, 69, 96, 0.04)'
+          ? 'rgba(255, 110, 20, 0.04)'
           : 'transparent',
         transition: 'background-color 0.15s ease',
       }}
       onMouseEnter={(e) => {
-        if (!isSelected) (e.currentTarget as HTMLTableRowElement).style.backgroundColor = 'rgba(255,255,255,0.03)';
+        if (!isSelected) (e.currentTarget as HTMLTableRowElement).style.backgroundColor = 'rgba(227, 227, 219, 0.03)';
       }}
       onMouseLeave={(e) => {
         if (!isSelected) (e.currentTarget as HTMLTableRowElement).style.backgroundColor =
-          isDanger ? 'rgba(233, 69, 96, 0.04)' : 'transparent';
+          isDanger ? 'rgba(255, 110, 20, 0.04)' : 'transparent';
       }}
     >
-      {/* Name */}
-      <td style={{ padding: '0.75rem 1rem', fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--pulse-text)' }}>
+      {/* Identifier */}
+      <td
+        style={{
+          padding:       '0.875rem 1.25rem',
+          fontFamily:    '"Geist Mono", monospace',
+          fontSize:      '12px',
+          fontWeight:    700,
+          color:         isSelected ? 'var(--base-500)' : 'var(--base-100)',
+        }}
+      >
         {container.container_name || shortId(container.container_id)}
       </td>
 
-      {/* Health */}
-      <td style={{ padding: '0.75rem 1rem' }}>
+      {/* Health status */}
+      <td style={{ padding: '0.875rem 1.25rem' }}>
         <StatusBadge health={container.health} confidence={container.confidence} size="sm" />
       </td>
 
       {/* CPU */}
-      <td style={{ padding: '0.75rem 1rem', fontFamily: 'var(--font-mono)', fontSize: '13px' }}>
+      <td style={{ padding: '0.875rem 1.25rem', fontFamily: '"Geist Mono", monospace', fontSize: '12px' }}>
         {m ? (
-          <span style={{ color: m.cpu_usage_pct > 85 ? 'var(--pulse-danger)' : 'var(--pulse-subtext)' }}>
+          <span style={{ color: m.cpu_usage_pct > 85 ? 'var(--base-500)' : 'var(--base-100)', fontWeight: 600 }}>
             {formatPercent(m.cpu_usage_pct)}
           </span>
         ) : (
-          <span style={{ color: 'var(--pulse-muted)' }}>—</span>
+          <span style={{ color: 'var(--base-300)' }}>—</span>
         )}
       </td>
 
       {/* Memory */}
-      <td style={{ padding: '0.75rem 1rem', fontSize: '12px', color: 'var(--pulse-subtext)', fontFamily: 'var(--font-mono)' }}>
+      <td style={{ padding: '0.875rem 1.25rem', fontSize: '12px', color: 'var(--base-200)', fontFamily: '"Geist Mono", monospace' }}>
         {m ? `${formatMB(m.memory_usage_mb)} / ${formatMB(m.memory_limit_mb)}` : '—'}
       </td>
 
-      {/* Last Updated */}
-      <td style={{ padding: '0.75rem 1rem', fontSize: '11px', color: 'var(--pulse-muted)' }}>
+      {/* Last Sync */}
+      <td style={{ padding: '0.875rem 1.25rem', fontSize: '11px', color: 'var(--base-300)', fontFamily: '"Geist Mono", monospace' }}>
         {container.last_updated ? formatTimeAgo(container.last_updated) : '—'}
       </td>
 
-      {/* View Charts button */}
-      <td style={{ padding: '0.75rem 1rem' }}>
+      {/* Inspect button */}
+      <td style={{ padding: '0.875rem 1.25rem' }}>
         <button
           onClick={(e) => { e.stopPropagation(); onClick(); }}
           style={{
-            padding:         '4px 10px',
-            fontSize:        '11px',
-            fontWeight:      600,
-            backgroundColor: isSelected ? 'rgba(233, 69, 96, 0.15)' : 'rgba(255,255,255,0.05)',
-            color:           isSelected ? 'var(--pulse-primary)' : 'var(--pulse-subtext)',
-            border:          `1px solid ${isSelected ? 'rgba(233,69,96,0.3)' : 'rgba(255,255,255,0.08)'}`,
-            borderRadius:    '6px',
+            padding:         '3px 10px',
+            fontSize:        '10px',
+            fontFamily:      '"PP Pangram Sans", sans-serif',
+            fontWeight:      800,
+            letterSpacing:   '0.06em',
+            textTransform:   'uppercase',
+            backgroundColor: isSelected ? 'var(--base-500)' : 'transparent',
+            color:           isSelected ? 'var(--base-400)' : 'var(--base-200)',
+            border:          `1px solid ${isSelected ? 'var(--base-500)' : 'var(--pulse-border)'}`,
+            borderRadius:    '999px',
             cursor:          'pointer',
+            transition:      'all 0.15s ease',
             whiteSpace:      'nowrap',
           }}
         >
-          View Charts
+          {isSelected ? 'ACTIVE' : 'INSPECT'}
         </button>
       </td>
     </tr>
   );
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
 function getEnvStyle(env: string): React.CSSProperties {
   const lower = env.toLowerCase();
-  if (lower === 'production') return {
-    backgroundColor: 'rgba(233, 69, 96, 0.15)',
-    color:           'var(--pulse-danger)',
-    border:          '1px solid rgba(233, 69, 96, 0.3)',
-  };
-  if (lower === 'staging') return {
-    backgroundColor: 'rgba(249, 226, 175, 0.15)',
-    color:           'var(--pulse-transient)',
-    border:          '1px solid rgba(249, 226, 175, 0.3)',
-  };
+  if (lower === 'production') {
+    return {
+      backgroundColor: 'rgba(255, 110, 20, 0.12)',
+      color:           'var(--base-500)',
+      border:          '1px solid rgba(255, 110, 20, 0.35)',
+    };
+  }
+  if (lower === 'staging') {
+    return {
+      backgroundColor: 'rgba(251, 191, 36, 0.12)',
+      color:           'var(--pulse-transient)',
+      border:          '1px solid rgba(251, 191, 36, 0.35)',
+    };
+  }
   return {
-    backgroundColor: 'rgba(137, 180, 250, 0.15)',
-    color:           'var(--pulse-blue)',
-    border:          '1px solid rgba(137, 180, 250, 0.3)',
+    backgroundColor: 'rgba(47, 114, 169, 0.15)',
+    color:           '#60a5fa',
+    border:          '1px solid rgba(47, 114, 169, 0.35)',
   };
 }
