@@ -1,18 +1,9 @@
 'use client';
 
 /**
- * Pulse Dashboard — Main Dashboard Page (Phase 4)
- *
- * Orchestrator page: initialises WebSocket, wires data to Zustand store,
- * and renders the 4 dashboard views in the spec layout.
- *
- * Layout:
- *   [Full-width] FleetOverview cards grid
- *   [60% | 40%]  TopologyGraph | MetricCharts (selected container)
- *   [Full-width] ActionFeed
- *
- * Container selection state is local — clicking a node in Topology or a
- * card in FleetOverview sets selectedContainer, switching MetricCharts.
+ * Pulse Dashboard — Main Orchestrator Page
+ * Polite Chaos Aesthetic: Editorial hierarchy, bold index numbering,
+ * stark soot backgrounds, and high-impact typography.
  */
 
 import { useEffect, useState }   from 'react';
@@ -33,15 +24,10 @@ interface SelectedContainer {
 
 export default function Home() {
   const setPipelines = useFleetStore((s) => s.setPipelines);
-
   const [selected, setSelected] = useState<SelectedContainer | null>(null);
 
-  // ── WebSocket — single connection for all data ──
-  // Phase 3.4: hook writes directly to the Zustand store via handleBatch.
-  // onMetric/onPrediction/onAction callbacks are no longer part of the API.
   const { status, messageCount } = useWebSocket();
 
-  // ── REST: load pipeline registry on mount ──
   useEffect(() => {
     fetch(`${API_URL}/pipelines`)
       .then((r) => r.json())
@@ -49,7 +35,6 @@ export default function Home() {
       .catch((err) => console.warn('[API] Failed to load pipelines:', err));
   }, [setPipelines]);
 
-  // Auto-select first available container if nothing is selected yet
   const pipelines = useFleetStore((s) => s.pipelines);
   useEffect(() => {
     if (!selected && pipelines.size > 0) {
@@ -70,44 +55,47 @@ export default function Home() {
   };
 
   return (
-    <div style={{ display: 'flex', width: '100%', minHeight: '100vh' }}>
+    <div style={{ display: 'flex', width: '100%', minHeight: '100vh', backgroundColor: 'var(--pulse-base)' }}>
 
-      {/* Fixed 64px sidebar */}
+      {/* Fixed Architectural 68px Sidebar */}
       <Sidebar />
 
-      {/* Main content — offset for sidebar */}
+      {/* Main Content Area */}
       <div
         style={{
-          marginLeft:    '64px',
+          marginLeft:    '68px',
           flex:          1,
           display:       'flex',
           flexDirection: 'column',
           minHeight:     '100vh',
         }}
       >
-        {/* Sticky header */}
+        {/* Sticky Header */}
         <Header wsStatus={status} messageCount={messageCount} />
 
-        {/* Page body */}
+        {/* Page Canvas */}
         <main
           style={{
-            flex:      1,
-            padding:   '1.5rem',
-            overflowY: 'auto',
-            display:   'flex',
+            flex:          1,
+            padding:       '2.25rem 2.5rem',
+            overflowY:     'auto',
+            display:       'flex',
             flexDirection: 'column',
-            gap:       '2rem',
+            gap:           '3rem',
+            maxWidth:      '1900px',
+            width:         '100%',
+            margin:        '0 auto',
           }}
         >
 
-          {/* ── Section 1: Fleet Overview ── */}
+          {/* ── Section 1: Fleet Radar ── */}
           <section id="fleet">
             <SectionHeading
-              title="Fleet Overview"
-              subtitle="All registered pipelines and their containers"
+              index="01"
+              title="Fleet Radar"
+              subtitle="All registered pipelines and active container clusters"
             />
             <FleetOverview onPipelineClick={(pid) => {
-              // Select the first container in this pipeline
               const pipeline = pipelines.get(pid);
               if (pipeline) {
                 const first = pipeline.containers.values().next().value;
@@ -116,38 +104,57 @@ export default function Home() {
             }} />
           </section>
 
-          {/* ── Section 2+3: Topology (60%) + Charts (40%) ── */}
+          {/* ── Section 2 + 3: Topology Graph (60%) + Live Telemetry (40%) ── */}
           <section
             id="topology"
             style={{
-              display: 'grid',
-              gridTemplateColumns: '3fr 2fr',
-              gap:     '1rem',
-              minHeight: '420px',
+              display:             'grid',
+              gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)',
+              gap:                 '1.5rem',
+              minHeight:           '460px',
             }}
           >
-            {/* Topology graph */}
+            {/* Topology Graph */}
             <div
-              className="glass-card"
-              style={{ overflow: 'hidden', position: 'relative' }}
+              style={{
+                backgroundColor: 'var(--pulse-surface)',
+                border:          '1px solid var(--pulse-border)',
+                borderRadius:    '12px',
+                overflow:        'hidden',
+                position:        'relative',
+                display:         'flex',
+                flexDirection:   'column',
+              }}
             >
-              <div style={{ padding: '1rem 1.25rem 0.5rem' }}>
+              <div
+                style={{
+                  padding:      '1.25rem 1.5rem 0.75rem',
+                  borderBottom: '1px solid var(--pulse-border)',
+                }}
+              >
                 <SectionHeading
-                  title="Topology Graph"
-                  subtitle="Pipeline → container relationships"
+                  index="02"
+                  title="Cluster Topology"
+                  subtitle="Pipeline → container dependency graph"
                   compact
                 />
               </div>
-              <div style={{ height: '360px' }}>
+              <div style={{ height: '400px', flex: 1 }}>
                 <TopologyGraph onContainerSelect={handleContainerSelect} />
               </div>
             </div>
 
-            {/* Metric charts */}
+            {/* Metric Charts */}
             <div
               id="charts"
-              className="glass-card"
-              style={{ padding: '1rem 1.25rem', overflowY: 'auto', maxHeight: '440px' }}
+              style={{
+                backgroundColor: 'var(--pulse-surface)',
+                border:          '1px solid var(--pulse-border)',
+                borderRadius:    '12px',
+                padding:         '1.25rem 1.5rem',
+                overflowY:       'auto',
+                maxHeight:       '480px',
+              }}
             >
               {selected ? (
                 <MetricCharts
@@ -158,28 +165,40 @@ export default function Home() {
                 <div
                   style={{
                     display:        'flex',
+                    flexDirection:  'column',
                     alignItems:     'center',
                     justifyContent: 'center',
                     height:         '100%',
-                    color:          'var(--pulse-muted)',
-                    fontSize:       '13px',
+                    color:          'var(--base-300)',
+                    fontFamily:     '"Geist Mono", monospace',
+                    fontSize:       '12px',
                     textAlign:      'center',
-                    padding:        '2rem',
+                    padding:        '3rem',
+                    gap:            '8px',
                   }}
                 >
-                  Click a container node in the topology graph to view its live metrics.
+                  <span style={{ color: 'var(--base-500)', fontSize: '18px' }}>✦</span>
+                  <span>SELECT A NODE IN THE TOPOLOGY GRAPH TO STREAM TELEMETRY</span>
                 </div>
               )}
             </div>
           </section>
 
-          {/* ── Section 4: Action Feed ── */}
+          {/* ── Section 4: Autonomous Remediation Feed ── */}
           <section id="actions">
             <SectionHeading
-              title="Action Feed"
-              subtitle="Autonomous remediation log"
+              index="03"
+              title="Audit Log"
+              subtitle="Autonomous remediation and self-healing action stream"
             />
-            <div className="glass-card" style={{ padding: '1.25rem' }}>
+            <div
+              style={{
+                backgroundColor: 'var(--pulse-surface)',
+                border:          '1px solid var(--pulse-border)',
+                borderRadius:    '12px',
+                padding:         '1.5rem',
+              }}
+            >
               <ActionFeed maxItems={50} />
             </div>
           </section>
@@ -190,34 +209,57 @@ export default function Home() {
   );
 }
 
-// ── Sub-component: Section heading ────────────────────────────────────────────
+// ── Sub-component: Polite Chaos Section Heading ──────────────────────────────
 
 function SectionHeading({
+  index,
   title,
   subtitle,
   compact = false,
 }: {
+  index?:   string;
   title:    string;
   subtitle: string;
   compact?: boolean;
 }) {
   return (
-    <div style={{ marginBottom: compact ? '0.5rem' : '1rem' }}>
-      <h2
-        style={{
-          fontSize:   compact ? '14px' : '1.125rem',
-          fontWeight: 700,
-          color:      'var(--pulse-text)',
-          margin:     0,
-        }}
-      >
-        {title}
-      </h2>
+    <div style={{ marginBottom: compact ? '0.5rem' : '1.25rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        {index && (
+          <span
+            style={{
+              fontFamily:    '"Geist Mono", monospace',
+              fontSize:      compact ? '10px' : '11px',
+              fontWeight:    700,
+              color:         'var(--base-500)',
+              letterSpacing: '0.08em',
+            }}
+          >
+            [{index}]
+          </span>
+        )}
+        <h2
+          style={{
+            fontFamily:    '"Big Shoulders Display", sans-serif',
+            fontSize:      compact ? '1.35rem' : '1.85rem',
+            fontWeight:    900,
+            color:         'var(--base-100)',
+            textTransform: 'uppercase',
+            letterSpacing: '-0.02em',
+            margin:        0,
+            lineHeight:    1,
+          }}
+        >
+          {title}
+        </h2>
+      </div>
       <p
         style={{
-          fontSize: '12px',
-          color:    'var(--pulse-muted)',
-          margin:   '2px 0 0 0',
+          fontFamily:    '"PP Neue Montreal", sans-serif',
+          fontSize:      compact ? '12px' : '13px',
+          color:         'var(--base-300)',
+          margin:        '4px 0 0 0',
+          letterSpacing: '0.01em',
         }}
       >
         {subtitle}
