@@ -2,14 +2,10 @@
 
 /**
  * Pulse Dashboard — Error Boundary
- *
- * Next.js App Router error.tsx: automatically wraps each route segment.
- * Catches unhandled runtime errors thrown by client components.
- *
- * Props (provided by Next.js):
- *   error — the thrown Error, with optional .digest for server-side correlation
- *   reset — function to retry rendering the route segment
+ * Polite Chaos Aesthetic: Stark editorial framing and tactical retry trigger.
  */
+
+import { RotateCcw } from 'lucide-react';
 
 export default function Error({
   error,
@@ -26,75 +22,81 @@ export default function Error({
         alignItems:     'center',
         justifyContent: 'center',
         minHeight:      '50vh',
-        gap:            '1rem',
+        gap:            '1.25rem',
         textAlign:      'center',
-        padding:        '2rem',
+        padding:        '3rem 2rem',
         animation:      'fadeIn 0.4s ease-out',
       }}
     >
-      {/* Warning icon */}
-      <div style={{ fontSize: '3.5rem', lineHeight: 1 }}>⚠️</div>
+      {/* Alert mark */}
+      <span
+        style={{
+          fontFamily:    '"Big Shoulders Display", sans-serif',
+          fontSize:      '4.5rem',
+          fontWeight:    900,
+          color:         'var(--base-500)',
+          lineHeight:    1,
+        }}
+      >
+        !FAULT
+      </span>
 
       {/* Title */}
       <h2
         style={{
-          fontSize:   '1.25rem',
-          fontWeight: 700,
-          color:      'var(--pulse-text)',
-          margin:     0,
+          fontFamily:    '"Big Shoulders Display", sans-serif',
+          fontSize:      '1.75rem',
+          fontWeight:    900,
+          color:         'var(--base-100)',
+          textTransform: 'uppercase',
+          letterSpacing: '-0.02em',
+          margin:        0,
         }}
       >
-        Something went wrong
+        ANOMALOUS DASHBOARD STATE DETECTED
       </h2>
 
       {/* Error message */}
       <p
         style={{
-          fontSize:  '0.875rem',
-          color:     'var(--pulse-subtext)',
-          maxWidth:  '440px',
-          lineHeight: 1.6,
-          margin:    0,
-          fontFamily: 'var(--font-mono)',
+          fontFamily:  '"Geist Mono", monospace',
+          fontSize:    '12px',
+          color:       'var(--base-300)',
+          maxWidth:    '480px',
+          lineHeight:  1.5,
+          margin:      0,
         }}
       >
-        {error.message || 'An unexpected error occurred in the dashboard.'}
+        {error.message || 'An unexpected runtime fault interrupted telemetry execution.'}
       </p>
 
-      {/* Digest (server-side correlation ID for debugging) */}
+      {/* Digest */}
       {error.digest && (
         <code
           style={{
-            fontSize:        '11px',
-            color:           'var(--pulse-muted)',
-            backgroundColor: 'rgba(255,255,255,0.04)',
+            fontSize:        '10px',
+            color:           'var(--base-300)',
+            backgroundColor: 'rgba(227, 227, 219, 0.05)',
+            border:          '1px solid var(--pulse-border)',
             padding:         '3px 8px',
             borderRadius:    '4px',
+            fontFamily:      '"Geist Mono", monospace',
           }}
         >
-          digest: {error.digest}
+          TRACE_DIGEST // {error.digest}
         </code>
       )}
 
       {/* Retry button */}
       <button
         onClick={reset}
-        style={{
-          padding:         '8px 24px',
-          backgroundColor: 'var(--pulse-primary)',
-          color:           '#fff',
-          border:          'none',
-          borderRadius:    '8px',
-          fontSize:        '14px',
-          fontWeight:      600,
-          cursor:          'pointer',
-          marginTop:       '0.5rem',
-          transition:      'opacity 0.15s ease',
-        }}
-        onMouseEnter={(e) => ((e.currentTarget as HTMLButtonElement).style.opacity = '0.85')}
-        onMouseLeave={(e) => ((e.currentTarget as HTMLButtonElement).style.opacity = '1')}
+        className="pc-button"
+        style={{ marginTop: '0.75rem' }}
       >
-        Try Again
+        <span className="pc-button-icon">
+          <RotateCcw size={10} />
+        </span>
+        <span>REINITIALIZE DASHBOARD</span>
       </button>
     </div>
   );
