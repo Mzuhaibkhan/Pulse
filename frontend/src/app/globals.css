@@ -1,275 +1,328 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "./fonts.css";
 @import "tailwindcss";
 
 /* ══════════════════════════════════════════════════════════════
-   Pulse Design System — Tailwind v4 Theme Configuration
-   All design tokens defined here via @theme
+   Pulse Engine — Polite Chaos Design System
+   Aesthetic: Brutalist editorial, high-contrast monochrome & soot,
+   incandescent safety neon orange (#ff6e14), and architectural typography.
    ══════════════════════════════════════════════════════════════ */
 
 @theme {
-  /* ── Pulse Color Palette (Catppuccin-inspired dark theme) ── */
+  /* Polite Chaos foundational palette */
+  --color-pc-bone:          #e3e3db;   /* base-100: bone / chalk / paper */
+  --color-pc-concrete:      #ccccc4;   /* base-200: light stone / concrete */
+  --color-pc-taupe:         #8c7e77;   /* base-300: warm muted taupe */
+  --color-pc-soot:          #1a1614;   /* base-400: soot charcoal black */
+  --color-pc-deepsoot:      #120f0e;   /* base-450: deepest black */
+  --color-pc-orange:        #ff6e14;   /* base-500: signature safety neon orange */
 
-  /* Base backgrounds (darkest to lightest) */
-  --color-pulse-base:     #1a1a2e;   /* deepest background — body, page */
-  --color-pulse-surface:  #16213e;   /* card backgrounds — panels, containers */
-  --color-pulse-overlay:  #0f3460;   /* elevated surfaces — dropdowns, modals */
+  --color-pc-indigo:        #3d2fa9;   /* accent-1 */
+  --color-pc-rose:          #a92f78;   /* accent-2 */
+  --color-pc-crimson:       #ff3d33;   /* accent-3 */
+  --color-pc-bronze:        #785f47;   /* accent-4 */
+  --color-pc-cobalt:        #2f72a9;   /* accent-5 */
 
-  /* Brand accent */
-  --color-pulse-primary:  #e94560;   /* Pulse brand red — CTA, highlights */
-  --color-pulse-accent:   #533483;   /* purple accent — secondary highlights */
+  /* Operational telemetry mapping */
+  --color-pulse-healthy:    #34d399;   /* emerald neon */
+  --color-pulse-transient:  #fbbf24;   /* amber warning */
+  --color-pulse-danger:     #ff6e14;   /* safety neon orange */
 
-  /* ML State colors (matching architecture diagram) */
-  --color-pulse-healthy:  #a6e3a1;   /* 🟢 green — state 0 (HEALTHY) */
-  --color-pulse-transient:#f9e2af;   /* 🟡 amber — state 1 (TRANSIENT_SPIKE) */
-  --color-pulse-danger:   #e94560;   /* 🔴 red   — state 2 (IMPENDING_CRASH) */
+  /* Typography */
+  --font-display: 'Big Shoulders Display', -apple-system, sans-serif;
+  --font-sans:    'PP Neue Montreal', -apple-system, sans-serif;
+  --font-mono:    'Geist Mono', monospace;
+  --font-caps:    'PP Pangram Sans', -apple-system, sans-serif;
 
-  /* Text hierarchy */
-  --color-pulse-text:     #cdd6f4;   /* primary text — headings, values */
-  --color-pulse-subtext:  #a6adc8;   /* secondary text — labels, descriptions */
-  --color-pulse-muted:    #585b70;   /* muted/disabled — inactive elements */
-
-  /* Functional colors */
-  --color-pulse-blue:     #89b4fa;   /* info, links, memory charts */
-  --color-pulse-lavender: #cba6f7;   /* topology nodes, network charts */
-  --color-pulse-teal:     #94e2d5;   /* success actions, positive trends */
-
-  /* ── Typography ── */
-  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
-
-  /* ── Custom Animations ── */
+  /* Keyframe Animations */
   --animate-pulse-glow:   pulseGlow 2s ease-in-out infinite;
-  --animate-slide-in:     slideIn 0.3s ease-out;
-  --animate-fade-in:      fadeIn 0.5s ease-out;
+  --animate-slide-in:     slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-fade-in:      fadeIn 0.4s ease-out;
   --animate-status-blink: statusBlink 1.5s ease-in-out infinite;
-  --animate-shimmer:      shimmer 2s ease-in-out infinite;
-
-  /* ── Keyframes ── */
-  @keyframes pulseGlow {
-    0%, 100% { box-shadow: 0 0 5px rgba(233, 69, 96, 0.3); }
-    50%       { box-shadow: 0 0 20px rgba(233, 69, 96, 0.6); }
-  }
-
-  @keyframes slideIn {
-    0%   { transform: translateX(-10px); opacity: 0; }
-    100% { transform: translateX(0); opacity: 1; }
-  }
-
-  @keyframes fadeIn {
-    0%   { opacity: 0; }
-    100% { opacity: 1; }
-  }
-
-  @keyframes statusBlink {
-    0%, 100% { opacity: 1; }
-    50%       { opacity: 0.4; }
-  }
-
-  @keyframes shimmer {
-    0%   { background-position: -200% 0; }
-    100% { background-position: 200% 0; }
-  }
-
-  /* ── Custom Box Shadows ── */
-  --shadow-glass:      0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --shadow-card:       0 4px 16px 0 rgba(0, 0, 0, 0.25);
-  --shadow-glow-green: 0 0 12px rgba(166, 227, 161, 0.4);
-  --shadow-glow-amber: 0 0 12px rgba(249, 226, 175, 0.4);
-  --shadow-glow-red:   0 0 12px rgba(233, 69, 96, 0.4);
-
-  /* ── Spacing / sizing shortcuts ── */
-  --blur-glass: 12px;
 }
-
-/* ══════════════════════════════════════════════════════════════
-   CSS Custom Properties (for React Flow & non-Tailwind usage)
-   ══════════════════════════════════════════════════════════════ */
 
 :root {
-  --pulse-base:     #1a1a2e;
-  --pulse-surface:  #16213e;
-  --pulse-overlay:  #0f3460;
-  --pulse-primary:  #e94560;
-  --pulse-healthy:  #a6e3a1;
-  --pulse-transient:#f9e2af;
-  --pulse-danger:   #e94560;
-  --pulse-text:     #cdd6f4;
-  --pulse-subtext:  #a6adc8;
-  --pulse-muted:    #585b70;
-  --pulse-blue:     #89b4fa;
-  --pulse-lavender: #cba6f7;
+  /* Polite Chaos Core Variables */
+  --base-100: #e3e3db;
+  --base-200: #ccccc4;
+  --base-300: #8c7e77;
+  --base-400: #1a1614;
+  --base-450: #120f0e;
+  --base-500: #ff6e14;
+
+  --accent-1: #3d2fa9;
+  --accent-2: #a92f78;
+  --accent-3: #ff3d33;
+  --accent-4: #785f47;
+  --accent-5: #2f72a9;
+
+  /* Pulse UI Tokens mapped to Polite Chaos */
+  --pulse-base:     #120f0e;
+  --pulse-surface:  #1a1614;
+  --pulse-overlay:  #241f1c;
+  --pulse-card:     #1e1917;
+  --pulse-border:   rgba(227, 227, 219, 0.1);
+  --pulse-border-strong: rgba(227, 227, 219, 0.22);
+  --pulse-primary:  #ff6e14;
+  --pulse-text:     #e3e3db;
+  --pulse-subtext:  #ccccc4;
+  --pulse-muted:    #8c7e77;
+  --pulse-healthy:  #34d399;
+  --pulse-transient:#fbbf24;
+  --pulse-danger:   #ff6e14;
 }
 
-/* ══════════════════════════════════════════════════════════════
-   Base Styles
-   ══════════════════════════════════════════════════════════════ */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
 
 body {
   background-color: var(--pulse-base);
   color: var(--pulse-text);
-  font-family: var(--font-sans);
+  font-family: 'PP Neue Montreal', -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
 }
 
-/* Custom scrollbar (WebKit) */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* ══════════════════════════════════════════════════════════════
+   Polite Chaos Editorial Typography
+   ══════════════════════════════════════════════════════════════ */
+
+h1, h2, h3, h4 {
+  font-family: "Big Shoulders Display", sans-serif;
+  text-transform: uppercase;
+  font-weight: 900;
+  line-height: 0.92;
+  letter-spacing: -0.04em;
 }
-::-webkit-scrollbar-track {
-  background-color: var(--pulse-base);
+
+p {
+  font-family: "PP Neue Montreal", sans-serif;
+  font-weight: 400;
+  line-height: 1.35;
 }
-::-webkit-scrollbar-thumb {
-  background-color: var(--pulse-muted);
-  border-radius: 9999px;
+
+.font-display {
+  font-family: "Big Shoulders Display", sans-serif;
 }
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--pulse-subtext);
+
+.font-mono {
+  font-family: "Geist Mono", monospace;
+}
+
+.font-caps {
+  font-family: "PP Pangram Sans", sans-serif;
 }
 
 /* ══════════════════════════════════════════════════════════════
-   Reusable Component Utility Classes
+   Polite Chaos Keyframes
    ══════════════════════════════════════════════════════════════ */
 
-/* Glassmorphism card */
-.glass-card {
-  background-color: color-mix(in srgb, var(--pulse-surface) 80%, transparent);
-  backdrop-filter: blur(var(--blur-glass));
-  -webkit-backdrop-filter: blur(var(--blur-glass));
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow-glass);
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 6px rgba(255, 110, 20, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 20px rgba(255, 110, 20, 0.85);
+  }
 }
 
-/* Status dot with glow */
+@keyframes slideIn {
+  0% {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes statusBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes flipTwice {
+  0% {
+    transform: rotateY(0deg);
+  }
+  100% {
+    transform: rotateY(720deg);
+  }
+}
+
+@keyframes flipBack {
+  0% {
+    transform: rotateY(720deg);
+  }
+  100% {
+    transform: rotateY(0deg);
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   Custom Scrollbar
+   ══════════════════════════════════════════════════════════════ */
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background-color: var(--pulse-base);
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--pulse-overlay);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--base-300);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   Polite Chaos Card & Surface Styles
+   ══════════════════════════════════════════════════════════════ */
+
+.glass-card {
+  background-color: var(--pulse-card);
+  border: 1px solid var(--pulse-border);
+  border-radius: 12px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  position: relative;
+}
+
+.glass-card:hover {
+  border-color: rgba(227, 227, 219, 0.18);
+}
+
+/* Tactile brutalist folder card */
+.pipeline-card {
+  background-color: var(--pulse-surface);
+  border: 1px solid var(--pulse-border);
+  border-radius: 12px;
+  padding: 1.25rem;
+  cursor: pointer;
+  position: relative;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+.pipeline-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(255, 110, 20, 0.45);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6), 0 0 15px rgba(255, 110, 20, 0.15);
+}
+
+/* Tactile button with Polite Chaos hover animation */
+.pc-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 1rem;
+  background-color: transparent;
+  color: var(--base-100);
+  text-decoration: none;
+  text-transform: uppercase;
+  font-family: "PP Pangram Sans", sans-serif;
+  font-size: 0.825rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  border: 1px solid var(--pulse-border);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.pc-button:hover {
+  border-color: var(--base-500);
+  color: var(--base-500);
+  background-color: rgba(255, 110, 20, 0.08);
+}
+
+.pc-button .pc-button-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  background-color: var(--base-500);
+  color: var(--base-400);
+  border-radius: 50%;
+  transition: transform 0.6s ease-out;
+  transform-style: preserve-3d;
+}
+
+.pc-button:hover .pc-button-icon {
+  animation: flipTwice 0.8s ease-out forwards;
+}
+
+/* Status Indicators */
 .status-dot {
-  width: 0.75rem;
-  height: 0.75rem;
+  width: 8px;
+  height: 8px;
   border-radius: 9999px;
   display: inline-block;
 }
 
 .status-dot-healthy {
   background-color: var(--pulse-healthy);
-  box-shadow: var(--shadow-glow-green);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.5);
 }
 
 .status-dot-transient {
   background-color: var(--pulse-transient);
-  box-shadow: var(--shadow-glow-amber);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.5);
   animation: statusBlink 1.5s ease-in-out infinite;
 }
 
 .status-dot-danger {
   background-color: var(--pulse-danger);
-  box-shadow: var(--shadow-glow-red);
-  animation: pulseGlow 2s ease-in-out infinite;
+  box-shadow: 0 0 12px rgba(255, 110, 20, 0.8);
+  animation: pulseGlow 1.8s ease-in-out infinite;
 }
 
-/* Pipeline card hover effect */
-.pipeline-card {
-  background-color: color-mix(in srgb, var(--pulse-surface) 80%, transparent);
-  backdrop-filter: blur(var(--blur-glass));
-  -webkit-backdrop-filter: blur(var(--blur-glass));
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow-glass);
-  padding: 1.25rem;
-  cursor: pointer;
-  transition: all 0.3s ease-out;
-}
-
-.pipeline-card:hover {
-  border-color: rgba(233, 69, 96, 0.3);
-  box-shadow: var(--shadow-card);
-  transform: translateY(-2px);
-}
-
-/* Metric value display */
-.metric-value {
-  font-family: var(--font-mono);
-  font-size: 1.5rem;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-}
-
-/* Tag/badge (environment label) */
+/* Environment Tag */
 .env-tag {
-  padding: 0.125rem 0.625rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: "Geist Mono", monospace;
+  font-size: 0.7rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  border: 1px solid transparent;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
 }
 
-.env-tag-production {
-  background-color: rgba(233, 69, 96, 0.2);
-  color: var(--pulse-danger);
-  border-color: rgba(233, 69, 96, 0.3);
-}
-
-.env-tag-staging {
-  background-color: rgba(249, 226, 175, 0.2);
-  color: var(--pulse-transient);
-  border-color: rgba(249, 226, 175, 0.3);
-}
-
-.env-tag-development {
-  background-color: rgba(137, 180, 250, 0.2);
-  color: var(--pulse-blue);
-  border-color: rgba(137, 180, 250, 0.3);
-}
-
-/* Loading skeleton shimmer */
+/* Shimmer Skeleton */
 .skeleton {
   background: linear-gradient(
     90deg,
     var(--pulse-surface) 25%,
-    rgba(15, 52, 96, 0.3) 50%,
+    var(--pulse-overlay) 50%,
     var(--pulse-surface) 75%
   );
   background-size: 200% 100%;
-  animation: shimmer 2s ease-in-out infinite;
-  border-radius: 0.5rem;
-}
-
-/* ══════════════════════════════════════════════════════════════
-   React Flow Custom Styles
-   ══════════════════════════════════════════════════════════════ */
-
-.react-flow__node {
-  transition: all 0.3s ease;
-}
-
-.react-flow__node:hover {
-  filter: brightness(1.15);
-}
-
-.react-flow__edge-path {
-  stroke-width: 2;
-}
-
-.react-flow__minimap {
-  background-color: var(--pulse-base) !important;
-  border: 1px solid rgba(255, 255, 255, 0.05) !important;
+  animation: shimmer 1.8s ease-in-out infinite;
   border-radius: 8px;
 }
 
-.react-flow__controls {
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.react-flow__controls-button {
-  background-color: var(--pulse-surface) !important;
-  color: var(--pulse-text) !important;
-  border-color: rgba(255, 255, 255, 0.05) !important;
-}
-
-.react-flow__background {
-  background-color: var(--pulse-base);
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
 }

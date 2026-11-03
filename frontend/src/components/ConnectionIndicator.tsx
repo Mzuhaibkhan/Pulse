@@ -2,14 +2,7 @@
 
 /**
  * Pulse Dashboard — WebSocket Connection Status Indicator
- *
- * Displays a colored dot + label reflecting the current WebSocket state.
- *
- * 4 states:
- *   connected     → green dot,  "Live" + message count
- *   connecting    → amber dot,  "Connecting..." (blinking animation)
- *   disconnected  → red dot,    "Offline"
- *   error         → red dot,    "Error" (pulsing animation)
+ * Polite Chaos Aesthetic: Sleek mono capsule with glowing neon status pip.
  */
 
 import type { ConnectionStatus } from '@/lib/types';
@@ -28,22 +21,22 @@ interface StateConfig {
 const STATE_CONFIG: Record<ConnectionStatus, StateConfig> = {
   connected: {
     dotClass:  'status-dot status-dot-healthy',
-    label:     'Live',
+    label:     'LIVE // SYNCED',
     textColor: 'var(--pulse-healthy)',
   },
   connecting: {
     dotClass:  'status-dot status-dot-transient',
-    label:     'Connecting...',
+    label:     'HANDSHAKE...',
     textColor: 'var(--pulse-transient)',
   },
   disconnected: {
     dotClass:  'status-dot',
-    label:     'Offline',
-    textColor: 'var(--pulse-muted)',
+    label:     'OFFLINE',
+    textColor: 'var(--base-300)',
   },
   error: {
     dotClass:  'status-dot status-dot-danger',
-    label:     'Error',
+    label:     'LINK FAULT',
     textColor: 'var(--pulse-danger)',
   },
 };
@@ -59,19 +52,19 @@ export default function ConnectionIndicator({
       style={{
         display:         'flex',
         alignItems:      'center',
-        gap:             '6px',
-        padding:         '4px 10px',
+        gap:             '8px',
+        padding:         '4px 12px',
         borderRadius:    '999px',
-        backgroundColor: 'rgba(255, 255, 255, 0.04)',
-        border:          '1px solid rgba(255, 255, 255, 0.06)',
+        backgroundColor: 'var(--pulse-surface)',
+        border:          '1px solid var(--pulse-border)',
       }}
     >
-      {/* Status dot with state-specific glow/animation */}
+      {/* Status pip */}
       <span
         className={config.dotClass}
         style={
           status === 'disconnected'
-            ? { backgroundColor: 'var(--pulse-muted)', boxShadow: 'none' }
+            ? { backgroundColor: 'var(--base-300)', boxShadow: 'none' }
             : undefined
         }
       />
@@ -79,28 +72,30 @@ export default function ConnectionIndicator({
       {/* Label */}
       <span
         style={{
-          fontSize:   '12px',
-          fontWeight: 600,
-          color:      config.textColor,
-          whiteSpace: 'nowrap',
+          fontFamily:    '"Geist Mono", monospace',
+          fontSize:      '11px',
+          fontWeight:    600,
+          letterSpacing: '0.06em',
+          color:         config.textColor,
+          whiteSpace:    'nowrap',
         }}
       >
         {config.label}
       </span>
 
-      {/* Message count — only shown when connected */}
+      {/* Message count */}
       {status === 'connected' && (
         <span
           style={{
-            fontSize:    '11px',
-            color:       'var(--pulse-muted)',
-            fontFamily:  'var(--font-mono)',
-            borderLeft:  '1px solid rgba(255,255,255,0.1)',
-            paddingLeft: '6px',
-            marginLeft:  '2px',
+            fontFamily:    '"Geist Mono", monospace',
+            fontSize:      '11px',
+            color:         'var(--base-300)',
+            borderLeft:    '1px solid var(--pulse-border)',
+            paddingLeft:   '8px',
+            marginLeft:    '2px',
           }}
         >
-          {messageCount.toLocaleString()} msgs
+          {messageCount.toLocaleString()} EVT
         </span>
       )}
     </div>

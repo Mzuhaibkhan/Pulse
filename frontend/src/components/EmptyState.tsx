@@ -2,23 +2,13 @@
 
 /**
  * Pulse Dashboard — Empty State Component
- *
- * Centered illustration with an icon, title, and description line.
- * Renders when there is no data to show — no pipelines registered,
- * no actions in the feed, no containers in a pipeline.
- *
- * Used in:
- *   FleetOverview  — "No pipelines registered yet"
- *   ActionFeed     — "No actions recorded yet"
- *   TopologyGraph  — "No topology data"
+ * Polite Chaos Aesthetic: Stark architectural framing, muted taupe tones,
+ * and high-contrast uppercase typography.
  */
 
 interface EmptyStateProps {
-  /** Lucide icon element, e.g. <Server size={40} /> */
   icon:        React.ReactNode;
-  /** Short, bold title */
   title:       string;
-  /** Longer description / call-to-action */
   description: string;
 }
 
@@ -33,21 +23,21 @@ export default function EmptyState({ icon, title, description }: EmptyStateProps
         padding:        '4rem 2rem',
         textAlign:      'center',
         gap:            '1rem',
-        animation:      'fadeIn 0.5s ease-out',
+        animation:      'fadeIn 0.4s ease-out',
       }}
     >
-      {/* Icon container with subtle glass ring */}
+      {/* Icon ring */}
       <div
         style={{
           display:         'flex',
           alignItems:      'center',
           justifyContent:  'center',
-          width:           '80px',
-          height:          '80px',
+          width:           '72px',
+          height:          '72px',
           borderRadius:    '50%',
-          backgroundColor: 'rgba(255, 255, 255, 0.03)',
-          border:          '1px solid rgba(255, 255, 255, 0.08)',
-          color:           'var(--pulse-muted)',
+          backgroundColor: 'rgba(227, 227, 219, 0.03)',
+          border:          '1px solid var(--pulse-border)',
+          color:           'var(--base-300)',
           marginBottom:    '0.5rem',
         }}
       >
@@ -57,10 +47,13 @@ export default function EmptyState({ icon, title, description }: EmptyStateProps
       {/* Title */}
       <h3
         style={{
-          fontSize:   '1rem',
-          fontWeight: 600,
-          color:      'var(--pulse-subtext)',
-          margin:     0,
+          fontFamily:    '"Big Shoulders Display", sans-serif',
+          fontSize:      '1.35rem',
+          fontWeight:    900,
+          color:         'var(--base-100)',
+          textTransform: 'uppercase',
+          letterSpacing: '-0.02em',
+          margin:        0,
         }}
       >
         {title}
@@ -69,11 +62,12 @@ export default function EmptyState({ icon, title, description }: EmptyStateProps
       {/* Description */}
       <p
         style={{
-          fontSize:  '0.875rem',
-          color:     'var(--pulse-muted)',
-          maxWidth:  '320px',
-          lineHeight: 1.5,
-          margin:    0,
+          fontFamily:  '"PP Neue Montreal", sans-serif',
+          fontSize:    '0.9rem',
+          color:       'var(--base-300)',
+          maxWidth:    '340px',
+          lineHeight:  1.4,
+          margin:      0,
         }}
       >
         {description}

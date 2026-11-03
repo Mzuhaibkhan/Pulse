@@ -1,11 +1,6 @@
 /**
  * Pulse Dashboard — Page-level Loading State
- *
- * Automatically shown by Next.js App Router while the page suspends.
- * Renders shimmer skeletons matching the shape of the main dashboard layout:
- *   - Fleet Overview: 4 shimmer cards in a responsive grid
- *   - Topology + Charts: two side-by-side shimmer blocks
- *   - Action Feed: 5 shimmer feed rows
+ * Polite Chaos Aesthetic: Monochromatic soot skeleton blocks.
  */
 
 import {
@@ -20,9 +15,9 @@ export default function Loading() {
       style={{
         display:       'flex',
         flexDirection: 'column',
-        gap:           '2rem',
-        animation:     'fadeIn 0.5s ease-out',
-        padding:       '0.25rem',
+        gap:           '2.5rem',
+        animation:     'fadeIn 0.4s ease-out',
+        padding:       '0.5rem',
       }}
     >
       {/* Fleet Overview skeleton */}
@@ -32,8 +27,8 @@ export default function Loading() {
       <div
         style={{
           display:             'grid',
-          gridTemplateColumns: '3fr 2fr',
-          gap:                 '1rem',
+          gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)',
+          gap:                 '1.5rem',
         }}
       >
         <ChartSkeleton />

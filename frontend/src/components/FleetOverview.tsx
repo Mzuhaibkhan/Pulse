@@ -1,27 +1,9 @@
 'use client';
 
 /**
- * Pulse Dashboard — Fleet Overview Grid (v2 — Phase 3.3 Optimised)
- *
- * UPGRADE (Phase 3.3 — Project Afterburner):
- *   BEFORE: All pipeline cards in a flat div grid — every WebSocket message
- *           triggered a re-render of ALL cards (entire pipelines Map reference
- *           changes on every Zustand set() call).
- *   AFTER:
- *     1. Per-pipeline Zustand selectors — each PipelineCard only re-renders
- *        when ITS OWN pipeline data changes, not on other pipelines' updates.
- *     2. React.memo() with custom equality on PipelineCard and ContainerRow
- *        to bail out of re-render when props are reference-equal.
- *     3. CSS `content-visibility: auto` — browser skips layout/paint for
- *        off-screen cards (native virtualisation without a library).
- *        Each card declares `contain-intrinsic-size` to preserve scroll height.
- *     4. PipelineIds list derived once via a stable selector — only updates
- *        when pipelines are added/removed (not on every metric update).
- *
- *   Expected improvements:
- *     - Re-renders per WS message: O(total) → O(changed containers only)
- *     - Off-screen cards: fully skipped by browser layout engine
- *     - At 100 containers: 10 visible cards render instead of 100
+ * Pulse Dashboard — Fleet Overview Grid
+ * Polite Chaos Aesthetic: Editorial card structure, bold index numbering,
+ * high-contrast segmented telemetry bars, and tactile hover feedback.
  */
 
 import { useCallback, memo }  from 'react';
@@ -31,24 +13,17 @@ import EmptyState             from './EmptyState';
 import {
   ENV_COLORS,
   STATE_COLORS,
-  STATE_LABELS,
 }                             from '@/lib/constants';
 import { HealthState }        from '@/lib/types';
 import { formatTimeAgo, formatPercent, formatMB } from '@/lib/utils';
-import { Server, Container }  from 'lucide-react';
-import type { PipelineState, ContainerState } from '@/lib/types';
+import { Server, Layers }     from 'lucide-react';
+import type { ContainerState } from '@/lib/types';
 
 interface FleetOverviewProps {
   onPipelineClick?: (pipelineId: string) => void;
 }
 
-// ── Fleet Overview Shell ───────────────────────────────────────────────────────
-// Subscribes ONLY to the list of pipeline IDs (Set/Array of keys).
-// This selector returns a new array only when pipelines are added/removed —
-// NOT on every metric update — so this component re-renders rarely.
-
 export default function FleetOverview({ onPipelineClick }: FleetOverviewProps) {
-  // Stable selector: array of pipeline IDs, only changes when pipelines added/removed
   const pipelineIds = useFleetStore(
     useCallback(
       (s) => Array.from(s.pipelines.keys()),
@@ -61,7 +36,7 @@ export default function FleetOverview({ onPipelineClick }: FleetOverviewProps) {
       <EmptyState
         icon={<Server size={36} />}
         title="No pipelines registered yet"
-        description="Connect a Pulse agent to a pipeline to start seeing real-time container health data here."
+        description="Connect a Pulse agent to begin streaming real-time telemetry into the fleet radar."
       />
     );
   }
@@ -70,14 +45,15 @@ export default function FleetOverview({ onPipelineClick }: FleetOverviewProps) {
     <div
       style={{
         display:             'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-        gap:                 '1rem',
+        gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+        gap:                 '1.25rem',
       }}
     >
-      {pipelineIds.map((pipelineId) => (
+      {pipelineIds.map((pipelineId, index) => (
         <PipelineCard
           key={pipelineId}
           pipelineId={pipelineId}
+          index={String(index + 1).padStart(2, '0')}
           onClick={() => onPipelineClick?.(pipelineId)}
         />
       ))}
@@ -85,26 +61,16 @@ export default function FleetOverview({ onPipelineClick }: FleetOverviewProps) {
   );
 }
 
-
-// ── Pipeline Card (memoised + per-pipeline selector) ──────────────────────────
-//
-// Phase 3.3 key optimisation:
-//   Uses useFleetStore((s) => s.pipelines.get(pipelineId)) instead of the
-//   entire pipelines Map. Zustand re-renders this component ONLY when this
-//   specific pipeline's data changes — other pipelines' metric updates are
-//   completely invisible to this component.
-//
-// React.memo() with a custom areEqual guard skips the render entirely when
-// the pipelineId and onClick ref are stable (which they are for card grids).
+// ── Pipeline Card (Polite Chaos Editorial Structure) ─────────────────────────
 
 interface PipelineCardProps {
   pipelineId: string;
+  index:      string;
   onClick:    () => void;
 }
 
 const PipelineCard = memo(
-  function PipelineCard({ pipelineId, onClick }: PipelineCardProps) {
-    // Per-pipeline selector — only re-renders when THIS pipeline changes
+  function PipelineCard({ pipelineId, index, onClick }: PipelineCardProps) {
     const pipeline = useFleetStore(
       useCallback(
         (s) => s.pipelines.get(pipelineId),
@@ -112,7 +78,6 @@ const PipelineCard = memo(
       )
     );
 
-    // Pipeline not found — shouldn't happen, but handle gracefully
     if (!pipeline) return null;
 
     const {
@@ -125,7 +90,6 @@ const PipelineCard = memo(
       containers,
     } = pipeline;
 
-    // Find the worst container (highest health state value)
     let worstContainer: ContainerState | null = null;
     for (const c of containers.values()) {
       if (!worstContainer || c.health > worstContainer.health) {
@@ -133,7 +97,6 @@ const PipelineCard = memo(
       }
     }
 
-    // Most recently updated container timestamp
     let latestUpdated: string | null = null;
     for (const c of containers.values()) {
       if (c.last_updated && (!latestUpdated || c.last_updated > latestUpdated)) {
@@ -143,7 +106,6 @@ const PipelineCard = memo(
 
     const envClass = ENV_COLORS[config.environment] ?? ENV_COLORS['development'];
 
-    // Health bar segment widths
     const total       = container_count || 1;
     const healthyPct  = (healthy_count   / total) * 100;
     const transientPct= (transient_count / total) * 100;
@@ -152,10 +114,6 @@ const PipelineCard = memo(
     const isDanger = aggregate_health === HealthState.IMPENDING_CRASH;
 
     return (
-      // Phase 3.3: content-visibility + contain-intrinsic-size for native
-      // off-screen virtualisation. Browser skips layout/paint for cards
-      // scrolled out of viewport. contain-intrinsic-size preserves scrollbar
-      // height without requiring the browser to render the card.
       <div
         className="pipeline-card"
         onClick={onClick}
@@ -164,44 +122,66 @@ const PipelineCard = memo(
         onKeyDown={(e) => e.key === 'Enter' && onClick()}
         style={{
           contentVisibility:    'auto',
-          containIntrinsicSize: '0 200px', // Approximate card height for scroll reserve
+          containIntrinsicSize: '0 220px',
+          backgroundColor:      'var(--pulse-surface)',
           border: isDanger
-            ? '1px solid rgba(233, 69, 96, 0.4)'
-            : '1px solid rgba(255, 255, 255, 0.05)',
-          animation: isDanger ? 'pulseGlow 2s ease-in-out infinite' : undefined,
+            ? '1px solid rgba(255, 110, 20, 0.65)'
+            : '1px solid var(--pulse-border)',
+          borderRadius:         '12px',
+          padding:              '1.25rem',
+          boxShadow: isDanger
+            ? '0 0 20px rgba(255, 110, 20, 0.25)'
+            : '0 4px 16px rgba(0, 0, 0, 0.25)',
+          animation: isDanger ? 'pulseGlow 2.5s ease-in-out infinite' : undefined,
         }}
       >
-        {/* ── Top row: name + env tag ── */}
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+        {/* ── Top Row: Index + Title + Environment Badge ── */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
           <div>
-            <h3
-              style={{
-                fontSize:   '1rem',
-                fontWeight: 700,
-                color:      'var(--pulse-text)',
-                margin:     0,
-                lineHeight: 1.2,
-              }}
-            >
-              {config.display_name}
-            </h3>
-            {/* Container count */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '2px' }}>
+              <span
+                style={{
+                  fontFamily:    '"Geist Mono", monospace',
+                  fontSize:      '11px',
+                  fontWeight:    700,
+                  color:         'var(--base-500)',
+                  letterSpacing: '0.05em',
+                }}
+              >
+                [{index}]
+              </span>
+              <h3
+                style={{
+                  fontFamily:    '"Big Shoulders Display", sans-serif',
+                  fontSize:      '1.35rem',
+                  fontWeight:    900,
+                  color:         'var(--base-100)',
+                  letterSpacing: '-0.02em',
+                  textTransform: 'uppercase',
+                  margin:        0,
+                  lineHeight:    1,
+                }}
+              >
+                {config.display_name}
+              </h3>
+            </div>
+
             <div
               style={{
-                display:    'flex',
-                alignItems: 'center',
-                gap:        '4px',
-                marginTop:  '4px',
-                fontSize:   '12px',
-                color:      'var(--pulse-subtext)',
+                display:       'flex',
+                alignItems:    'center',
+                gap:           '5px',
+                fontFamily:    '"Geist Mono", monospace',
+                fontSize:      '11px',
+                color:         'var(--base-300)',
+                letterSpacing: '0.04em',
               }}
             >
-              <Container size={12} />
-              <span>{container_count} container{container_count !== 1 ? 's' : ''}</span>
+              <Layers size={11} />
+              <span>{container_count} CONTAINER{container_count !== 1 ? 'S' : ''}</span>
             </div>
           </div>
 
-          {/* Environment tag */}
           <span
             className="env-tag"
             style={{ ...parseEnvStyle(envClass) }}
@@ -210,15 +190,15 @@ const PipelineCard = memo(
           </span>
         </div>
 
-        {/* ── Health bar ── */}
+        {/* ── Segmented Minimal Health Bar ── */}
         <div
           style={{
-            height:       '6px',
-            borderRadius: '3px',
-            overflow:     'hidden',
-            display:      'flex',
-            marginBottom: '0.875rem',
-            backgroundColor: 'rgba(255,255,255,0.05)',
+            height:          '4px',
+            borderRadius:    '2px',
+            overflow:        'hidden',
+            display:         'flex',
+            marginBottom:    '1rem',
+            backgroundColor: 'rgba(255, 255, 255, 0.05)',
           }}
         >
           {healthyPct > 0 && (
@@ -232,33 +212,49 @@ const PipelineCard = memo(
           )}
         </div>
 
-        {/* ── Metric snapshot row (worst container) ── */}
+        {/* ── Metric Telemetry Snapshot ── */}
         {worstContainer?.last_metric && (
           <div
             style={{
-              display:   'flex',
-              gap:       '0.75rem',
-              marginBottom: '0.875rem',
+              display:      'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap:          '0.5rem',
+              marginBottom: '1rem',
             }}
           >
             <MetricChip
               label="CPU"
               value={formatPercent(worstContainer.last_metric.cpu_usage_pct)}
-              color={worstContainer.last_metric.cpu_usage_pct > 85 ? 'var(--pulse-danger)' : 'var(--pulse-blue)'}
+              color={worstContainer.last_metric.cpu_usage_pct > 85 ? 'var(--base-500)' : 'var(--base-100)'}
             />
             <MetricChip
               label="MEM"
               value={formatMB(worstContainer.last_metric.memory_usage_mb)}
-              color="var(--pulse-lavender)"
+              color="var(--base-200)"
             />
           </div>
         )}
 
-        {/* ── Footer: aggregate health + last updated ── */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        {/* ── Footer: Status Badge & Sync Timestamp ── */}
+        <div
+          style={{
+            display:        'flex',
+            alignItems:     'center',
+            justifyContent: 'space-between',
+            paddingTop:     '0.5rem',
+            borderTop:      '1px solid rgba(227, 227, 219, 0.06)',
+          }}
+        >
           <StatusBadge health={aggregate_health} size="sm" />
           {latestUpdated && (
-            <span style={{ fontSize: '11px', color: 'var(--pulse-muted)', fontFamily: 'var(--font-mono)' }}>
+            <span
+              style={{
+                fontSize:      '10px',
+                color:         'var(--base-300)',
+                fontFamily:    '"Geist Mono", monospace',
+                letterSpacing: '0.04em',
+              }}
+            >
               {formatTimeAgo(latestUpdated)}
             </span>
           )}
@@ -266,13 +262,10 @@ const PipelineCard = memo(
       </div>
     );
   },
-  // Custom equality: only re-render if pipelineId or onClick ref changes.
-  // The actual data is fetched via per-pipeline selector inside the component.
   (prev, next) => prev.pipelineId === next.pipelineId && prev.onClick === next.onClick
 );
 
-
-// ── Sub-components ────────────────────────────────────────────────────────────
+// ── Sub-component: Tactile Metric Chip ────────────────────────────────────────
 
 const MetricChip = memo(function MetricChip(
   { label, value, color }: { label: string; value: string; color: string }
@@ -280,45 +273,57 @@ const MetricChip = memo(function MetricChip(
   return (
     <div
       style={{
-        flex:            1,
-        backgroundColor: 'rgba(255,255,255,0.03)',
-        border:          '1px solid rgba(255,255,255,0.06)',
-        borderRadius:    '8px',
+        backgroundColor: 'rgba(227, 227, 219, 0.03)',
+        border:          '1px solid rgba(227, 227, 219, 0.06)',
+        borderRadius:    '6px',
         padding:         '6px 10px',
       }}
     >
-      <div style={{ fontSize: '10px', color: 'var(--pulse-muted)', marginBottom: '2px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+      <div
+        style={{
+          fontSize:      '9px',
+          color:         'var(--base-300)',
+          fontFamily:    '"Geist Mono", monospace',
+          textTransform: 'uppercase',
+          letterSpacing: '0.1em',
+          marginBottom:  '2px',
+        }}
+      >
         {label}
       </div>
-      <div style={{ fontSize: '14px', fontWeight: 700, color, fontFamily: 'var(--font-mono)' }}>
+      <div
+        style={{
+          fontSize:      '14px',
+          fontWeight:    700,
+          color,
+          fontFamily:    '"Geist Mono", monospace',
+          letterSpacing: '-0.02em',
+        }}
+      >
         {value}
       </div>
     </div>
   );
 });
 
-/**
- * Parse the ENV_COLORS string into an inline style object.
- * CSS variables rather than Tailwind classes at runtime.
- */
 function parseEnvStyle(envClass: string): React.CSSProperties {
-  if (envClass.includes('danger')) {
+  if (envClass.includes('ff6e14') || envClass.includes('danger')) {
     return {
-      backgroundColor: 'rgba(233, 69, 96, 0.15)',
-      color:           'var(--pulse-danger)',
-      border:          '1px solid rgba(233, 69, 96, 0.3)',
+      backgroundColor: 'rgba(255, 110, 20, 0.12)',
+      color:           'var(--base-500)',
+      border:          '1px solid rgba(255, 110, 20, 0.35)',
     };
   }
-  if (envClass.includes('transient')) {
+  if (envClass.includes('amber') || envClass.includes('transient')) {
     return {
-      backgroundColor: 'rgba(249, 226, 175, 0.15)',
+      backgroundColor: 'rgba(251, 191, 36, 0.12)',
       color:           'var(--pulse-transient)',
-      border:          '1px solid rgba(249, 226, 175, 0.3)',
+      border:          '1px solid rgba(251, 191, 36, 0.35)',
     };
   }
   return {
-    backgroundColor: 'rgba(137, 180, 250, 0.15)',
-    color:           'var(--pulse-blue)',
-    border:          '1px solid rgba(137, 180, 250, 0.3)',
+    backgroundColor: 'rgba(47, 114, 169, 0.15)',
+    color:           '#60a5fa',
+    border:          '1px solid rgba(47, 114, 169, 0.35)',
   };
 }

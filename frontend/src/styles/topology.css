@@ -1,64 +1,104 @@
 /* ══════════════════════════════════════════════════════════════
-   Pulse — Topology Graph Styles
-   Custom React Flow node and edge overrides for the dark theme.
+   Pulse — Topology Graph Styles (Polite Chaos Redesign)
+   Custom React Flow nodes, edges, and controls matching the
+   soot, bone, and safety orange design language.
    ══════════════════════════════════════════════════════════════ */
 
-/* ── Pipeline node ── */
+/* ── Pipeline Node ── */
 .pulse-pipeline-node {
-  background: linear-gradient(135deg, #16213e 0%, #0f3460 100%);
-  border: 2px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
+  background-color: var(--pulse-surface);
+  border: 1px solid var(--pulse-border-strong);
+  border-radius: 10px;
   padding: 12px 16px;
-  min-width: 200px;
-  transition: all 0.3s ease;
+  min-width: 220px;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
   cursor: default;
 }
 
 .pulse-pipeline-node:hover {
-  border-color: rgba(255, 255, 255, 0.2);
-  filter: brightness(1.1);
+  border-color: var(--base-500);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 12px rgba(255, 110, 20, 0.15);
 }
 
-/* ── Container node — base ── */
+/* ── Container Node — Base ── */
 .pulse-container-node {
-  background: #16213e;
-  border: 2px solid rgba(255, 255, 255, 0.1);
-  border-radius: 10px;
+  background-color: var(--pulse-surface);
+  border: 1px solid var(--pulse-border);
+  border-radius: 8px;
   padding: 10px 14px;
-  min-width: 180px;
-  transition: all 0.3s ease;
+  min-width: 190px;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
 .pulse-container-node:hover {
-  filter: brightness(1.15);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
-/* ── Container node — health state variants ── */
+/* ── Health State Edge & Border Variants ── */
 .pulse-container-node[data-state="0"] {
-  border-color: #a6e3a1;   /* HEALTHY — green */
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.pulse-container-node[data-state="0"]:hover {
+  border-color: var(--pulse-healthy);
+  box-shadow: 0 0 16px rgba(52, 211, 153, 0.25);
 }
 
 .pulse-container-node[data-state="1"] {
-  border-color: #f9e2af;   /* TRANSIENT_SPIKE — amber */
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.pulse-container-node[data-state="1"]:hover {
+  border-color: var(--pulse-transient);
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.25);
 }
 
 .pulse-container-node[data-state="2"] {
-  border-color: #e94560;   /* IMPENDING_CRASH — red */
+  border-color: var(--base-500);
+  box-shadow: 0 0 16px rgba(255, 110, 20, 0.35);
   animation: pulseGlow 2s ease-in-out infinite;
 }
 
-/* ── Animated flow edges — "data flowing" effect ── */
+/* ── Animated Flow Edges ── */
 .react-flow__edge-path {
-  stroke-dasharray: 5;
-  animation: flowDash 1s linear infinite;
+  stroke-dasharray: 6 3;
+  animation: flowDash 0.8s linear infinite;
 }
 
 @keyframes flowDash {
-  to { stroke-dashoffset: -10; }
+  to {
+    stroke-dashoffset: -18;
+  }
 }
 
-/* ── React Flow panel overrides ── */
-.react-flow__panel {
-  font-family: var(--font-mono, monospace);
+/* ── React Flow Controls & MiniMap Overrides ── */
+.react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--pulse-border) !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5) !important;
+}
+
+.react-flow__controls-button {
+  background-color: var(--pulse-surface) !important;
+  color: var(--base-100) !important;
+  border-bottom: 1px solid var(--pulse-border) !important;
+  fill: var(--base-100) !important;
+  transition: background-color 0.15s ease;
+}
+
+.react-flow__controls-button:hover {
+  background-color: var(--pulse-overlay) !important;
+  color: var(--base-500) !important;
+  fill: var(--base-500) !important;
+}
+
+.react-flow__minimap {
+  background-color: var(--pulse-card) !important;
+  border: 1px solid var(--pulse-border) !important;
+  border-radius: 8px;
 }
