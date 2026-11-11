@@ -9,6 +9,16 @@
 # Keep the example file
 !.env.example
 
+# ── Infrastructure secrets (Phase 1 hardening) ────────
+# infrastructure/.env holds the REAL DB/Redis passwords consumed by
+# docker compose variable interpolation — committing it is a secret leak.
+infrastructure/.env
+# Docker secret material: single-line password files. The *.txt payloads are
+# ignored, while the directory placeholder and its docs stay tracked.
+infrastructure/secrets/*.txt
+!infrastructure/secrets/.gitkeep
+!infrastructure/secrets/README.md
+
 # ── Python (backend + ml) ─────────────────────────────
 __pycache__/
 *.py[cod]
