@@ -8,10 +8,25 @@ Precedence (highest to lowest):
   1. Environment variables
   2. .env file
   3. Default values defined here
+
+Security note (Phase 1 — Secrets Management):
+  The database connection URLs have NO defaults. They must be provided via the
+  environment or a .env file, and their password component is validated
+  against a blocklist of well-known credentials.
 """
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
-from typing import List
+from typing import List, Optional
+from urllib.parse import urlparse
+
+
+# Passwords that must never appear in a database connection URL. The former
+# hardcoded default ("pulse_secret") is included so it cannot be reintroduced
+# through an environment variable or a .env file.
+INSECURE_DB_PASSWORDS = frozenset(
+    {"pulse_secret", "postgres", "changeme", "password", ""}
+)
 
 
 class Settings(BaseSettings):
@@ -21,14 +36,21 @@ class Settings(BaseSettings):
     redis_host: str = "localhost"
     redis_port: int = 6379
     redis_db: int = 0
+    redis_password: Optional[str] = None
+    # Optional Redis AUTH password. Declared in Phase 1 so the value can be
+    # supplied via env var / .env; it is deliberately NOT wired into any Redis
+    # client yet (that is Phase 2). None/empty = Redis runs unauthenticated.
 
     # ── Database ──
-    database_url: str = (
-        "postgresql+asyncpg://pulse:pulse_secret@localhost:5432/pulse_db"
-    )
-    database_url_sync: str = (
-        "postgresql://pulse:pulse_secret@localhost:5432/pulse_db"
-    )
+    # REQUIRED — no insecure defaults. Supply both via environment variables
+    # or a .env file, for example:
+    #   DATABASE_URL=postgresql+asyncpg://pulse:<strong-password>@localhost:5432/pulse_db
+    #   DATABASE_URL_SYNC=postgresql://pulse:<strong-password>@localhost:5432/pulse_db
+    # Settings() raises a ValidationError if either is absent. That is
+    # intentional: fail fast rather than silently connect with a well-known
+    # credential baked into the source tree.
+    database_url: str
+    database_url_sync: str
 
     # ── ML Model ──
     model_path: str = "app/ml/models/devops_rf_model.pkl"
@@ -64,6 +86,28 @@ class Settings(BaseSettings):
     data_retention_days: int = 30
     # TimescaleDB chunks older than this are automatically dropped.
     # Set to 0 to disable retention policy.
+
+    # ── Validators ──
+    @field_validator("database_url", "database_url_sync")
+    @classmethod
+    def _reject_insecure_db_password(cls, value: str) -> str:
+        """Refuse connection URLs carrying a well-known or empty password.
+
+        Parses the password component out of the URL and rejects it when it is
+        empty or listed in INSECURE_DB_PASSWORDS. This prevents the former
+        hardcoded credential (or any other default) from being reintroduced
+        through an environment variable or .env file.
+        """
+        password = urlparse(value).password or ""
+        if password.lower() in INSECURE_DB_PASSWORDS:
+            raise ValueError(
+                "Insecure database password detected in connection URL. "
+                "Set a strong POSTGRES_PASSWORD and rebuild "
+                "DATABASE_URL / DATABASE_URL_SYNC. Rejected passwords: "
+                f"{sorted(p for p in INSECURE_DB_PASSWORDS if p)} "
+                "(and empty)."
+            )
+        return value
 
     class Config:
         env_file = ".env"
