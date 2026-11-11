@@ -2,6 +2,15 @@
 # Pulse — Master Docker Compose Orchestration
 # Purpose: Provision the complete infrastructure stack for the Pulse
 #          self-healing DevOps engine
+#
+# Secrets (Phase 1): every ${VAR} interpolation below resolves from
+#   infrastructure/.env, which docker compose AUTO-LOADS because that file
+#   lives in the same directory as this compose file (the project directory)
+#   — no `env_file:` directive is required for interpolation. The file is
+#   gitignored; create it by copying infrastructure/.env.example.
+#   The Postgres password is additionally delivered to TimescaleDB as a
+#   file-based Docker secret from ./secrets/postgres_password.txt, which is
+#   gitignored too (see ./secrets/README.md).
 # ═══════════════════════════════════════════════════════════════════════
 
 services:
@@ -115,9 +124,13 @@ services:
     image: timescale/timescaledb:latest-pg16
     container_name: pulse-timescaledb
     environment:
-      POSTGRES_USER: pulse
-      POSTGRES_PASSWORD: pulse_secret
-      POSTGRES_DB: pulse_db
+      POSTGRES_USER: ${POSTGRES_USER:-pulse}          # Interpolated from infrastructure/.env
+      # Phase 1 hardening: the password is NEVER inline. TimescaleDB's
+      # entrypoint reads it from the mounted Docker secret file instead.
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: ${POSTGRES_DB:-pulse_db}           # Interpolated from infrastructure/.env
+    secrets:
+      - postgres_password                             # Mounted at /run/secrets/postgres_password
     ports:
       - "5432:5432"
     volumes:
@@ -147,8 +160,11 @@ services:
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
-      - DATABASE_URL=postgresql+asyncpg://pulse:pulse_secret@timescaledb:5432/pulse_db
-      - DATABASE_URL_SYNC=postgresql://pulse:pulse_secret@timescaledb:5432/pulse_db
+      # Credentials are interpolated from infrastructure/.env at compose
+      # runtime — no literal password is stored in this file. POSTGRES_PASSWORD
+      # must match the content of ./secrets/postgres_password.txt.
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-pulse_db}
+      - DATABASE_URL_SYNC=postgresql://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-pulse_db}
       - MODEL_PATH=app/ml/models/devops_rf_model.pkl
       - COOLDOWN_TTL_SECONDS=300
       - PREDICTION_CONFIDENCE_THRESHOLD=0.7
@@ -227,3 +243,16 @@ volumes:
     driver: local
   timescaledb_data:
     driver: local
+
+# ── Secret Definitions (Phase 1: Secrets Management) ───────────────────
+# File-based Docker secrets. The payload files live in ./secrets/ and are
+# gitignored — create them locally (see ./secrets/README.md). Each must be a
+# single line with NO trailing newline.
+#
+# Only postgres_password is declared and attached (to timescaledb) in Phase 1.
+# redis_password is intentionally NOT declared yet: referencing a file that may
+# not exist would make `docker compose` fail on an unused secret. Redis secret
+# wiring lands in Phase 2.
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
