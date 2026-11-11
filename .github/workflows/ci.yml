@@ -66,6 +66,19 @@ jobs:
         env:
           REDIS_HOST: localhost
           REDIS_PORT: 6379
+          # Phase 1 (Secrets Management): app/config.py no longer supplies
+          # defaults for DATABASE_URL / DATABASE_URL_SYNC, and `settings` is
+          # instantiated at import time. tests/unit/test_classifier.py imports
+          # app.ml.classifier, which imports app.config — so without these the
+          # unit-test run fails during collection.
+          # Field names have no env_prefix/alias in config.py, so the env var
+          # names are exactly DATABASE_URL / DATABASE_URL_SYNC.
+          # `ci_unit_test_only` is a throwaway that is deliberately NOT on the
+          # config.py blocklist (pulse_secret, postgres, changeme, password,
+          # empty) — otherwise the validator rejects it at import. The unit
+          # tests never actually connect to a database.
+          DATABASE_URL: postgresql+asyncpg://pulse:ci_unit_test_only@localhost:5432/pulse_db
+          DATABASE_URL_SYNC: postgresql://pulse:ci_unit_test_only@localhost:5432/pulse_db
         run: |
           pytest tests/unit/ -v \
             --tb=short \
@@ -118,6 +131,36 @@ jobs:
 
       - name: Install E2E test dependencies
         run: pip install pytest pytest-asyncio requests websockets orjson redis
+
+      # Phase 1 (Secrets Management): docker-compose.yml now reads the Postgres
+      # password from a gitignored Docker secret file and interpolates
+      # ${POSTGRES_PASSWORD} from a gitignored infrastructure/.env. Neither
+      # exists on a fresh runner, so compose would abort on the missing secret
+      # file, and an empty interpolated password is rejected by the config.py
+      # validator (backend never turns healthy -> `up --wait` times out).
+      # Generate both here with throwaway CI-only credentials. Paths are
+      # relative to the repo root (the default working directory); the next
+      # step does `cd infrastructure`, which is where compose auto-loads .env
+      # and resolves ./secrets/ from. REDIS_PASSWORD is intentionally omitted:
+      # docker-compose.yml does not interpolate it yet (that is Phase 2).
+      - name: Create Phase 1 secret material
+        run: |
+          mkdir -p infrastructure/secrets
+          # Single line, NO trailing newline — Docker mounts the file verbatim,
+          # so a stray newline would become part of the password.
+          printf '%s' 'ci_integration_only' > infrastructure/secrets/postgres_password.txt
+          # POSTGRES_PASSWORD must match the secret file byte-for-byte so the
+          # backend's interpolated DATABASE_URL authenticates against the
+          # password TimescaleDB was initialised with.
+          printf '%s\n' \
+            'POSTGRES_USER=pulse' \
+            'POSTGRES_DB=pulse_db' \
+            'POSTGRES_PASSWORD=ci_integration_only' > infrastructure/.env
+          # Guard that invariant: a drift would otherwise surface only as an
+          # unhealthy backend plus an `up --wait` timeout, which is very hard to
+          # diagnose from CI logs.
+          [ "$(cat infrastructure/secrets/postgres_password.txt)" = "$(sed -n 's/^POSTGRES_PASSWORD=//p' infrastructure/.env)" ] \
+            || { echo "::error::Postgres password drift between infrastructure/.env and infrastructure/secrets/postgres_password.txt"; exit 1; }
 
       - name: Start Docker Compose stack
         run: |
