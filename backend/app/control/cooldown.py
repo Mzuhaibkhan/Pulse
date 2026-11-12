@@ -32,6 +32,20 @@ class CooldownManager:
         """Build the Redis key for a cooldown entry."""
         return f"cooldown:{pipeline_id}:{container_id}"
 
+    def _client(self) -> aioredis.Redis:
+        """Return the live Redis client, or raise if connect() hasn't run.
+
+        Every public method below wraps its Redis call in `try/except
+        Exception`, so this RuntimeError surfaces as that method's
+        documented fail-open default plus a logged error — matching the
+        behavior we already have for a mid-flight Redis outage.
+        """
+        if self.redis is None:
+            raise RuntimeError(
+                "CooldownManager is not connected — call connect() first"
+            )
+        return self.redis
+
     async def connect(self) -> None:
         """Initialize a dedicated Redis connection for cooldowns.
 
@@ -42,6 +56,7 @@ class CooldownManager:
             host=settings.redis_host,
             port=settings.redis_port,
             db=settings.redis_db,
+            password=settings.redis_password,
             decode_responses=True,
             socket_keepalive=True,
             socket_connect_timeout=5,
@@ -69,7 +84,7 @@ class CooldownManager:
         """
         try:
             key = self._key(pipeline_id, container_id)
-            return bool(await self.redis.exists(key))
+            return bool(await self._client().exists(key))
         except Exception as e:
             logger.error(f"Cooldown check failed: {e}")
             # Fail OPEN: if we can't check cooldown, allow the action.
@@ -90,7 +105,7 @@ class CooldownManager:
         """
         try:
             key = self._key(pipeline_id, container_id)
-            await self.redis.setex(key, ttl, "1")
+            await self._client().setex(key, ttl, "1")
             logger.info(
                 f"Cooldown set: {pipeline_id}/{container_id} "
                 f"for {ttl}s"
@@ -110,7 +125,7 @@ class CooldownManager:
         """
         try:
             key = self._key(pipeline_id, container_id)
-            ttl = await self.redis.ttl(key)
+            ttl = await self._client().ttl(key)
             return ttl
         except Exception as e:
             logger.error(f"Failed to get TTL: {e}")
@@ -125,7 +140,7 @@ class CooldownManager:
         """
         try:
             key = self._key(pipeline_id, container_id)
-            removed = await self.redis.delete(key)
+            removed = await self._client().delete(key)
             if removed:
                 logger.info(
                     f"Cooldown cleared (admin): {pipeline_id}/{container_id}"
@@ -142,7 +157,7 @@ class CooldownManager:
         dashboard status where exact count isn't latency-critical.
         """
         try:
-            keys = await self.redis.keys("cooldown:*")
+            keys = await self._client().keys("cooldown:*")
             return len(keys)
         except Exception as e:
             logger.error(f"Failed to count cooldowns: {e}")

@@ -64,6 +64,7 @@ class DeadLetterQueue:
             host=settings.redis_host,
             port=settings.redis_port,
             db=settings.redis_db,
+            password=settings.redis_password,
             decode_responses=False,
             socket_keepalive=True,
             socket_connect_timeout=5,

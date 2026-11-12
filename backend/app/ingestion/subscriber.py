@@ -104,6 +104,7 @@ class RedisStreamsSubscriber:
             host=settings.redis_host,
             port=settings.redis_port,
             db=settings.redis_db,
+            password=settings.redis_password,
             decode_responses=False,   # Streams return bytes
             socket_keepalive=True,
             socket_connect_timeout=5,
