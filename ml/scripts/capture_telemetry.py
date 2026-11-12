@@ -138,6 +138,9 @@ def main():
         r = redis.Redis(
             host=args.redis_host,
             port=args.redis_port,
+            # Redis AUTH (infra Phase 2). Read from the environment only — never
+            # a CLI flag, which would leak into shell history and `ps`.
+            password=os.getenv("REDIS_PASSWORD") or None,
             decode_responses=True,
             socket_connect_timeout=5,
         )

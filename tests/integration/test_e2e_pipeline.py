@@ -20,6 +20,10 @@ Environment variables:
     PULSE_API_URL:    Backend API root (default: http://localhost:8000)
     PULSE_REDIS_HOST: Redis host for injecting test metrics (default: localhost)
     PULSE_REDIS_PORT: Redis port (default: 6379)
+    PULSE_REDIS_PASSWORD: Redis AUTH password (default: contents of
+                      infrastructure/secrets/redis_password.txt, if present).
+                      Redis is not host-published by the base compose file;
+                      the stack must expose it on loopback (dev/CI override).
     PULSE_KEEP_STACK: If set to "1", do not tear down docker compose after tests.
 """
 
@@ -47,6 +51,20 @@ KEEP_STACK = os.getenv("PULSE_KEEP_STACK", "") == "1"
 
 # Infrastructure directory relative to project root
 INFRA_DIR = str(Path(__file__).parent.parent.parent / "infrastructure")
+
+
+def _redis_password() -> str | None:
+    """PULSE_REDIS_PASSWORD, else the Phase 2 Docker secret file, else None."""
+    env_value = os.getenv("PULSE_REDIS_PASSWORD")
+    if env_value:
+        return env_value
+    secret_file = Path(INFRA_DIR) / "secrets" / "redis_password.txt"
+    if secret_file.is_file():
+        return secret_file.read_text(encoding="utf-8").rstrip("\n") or None
+    return None
+
+
+REDIS_PASSWORD = _redis_password()
 
 TEST_PIPELINE_ID   = "e2e-test-pipeline"
 TEST_CONTAINER_ID  = "e2e-test-container-01"
@@ -99,7 +117,9 @@ def docker_stack():
 @pytest.fixture(scope="session")
 def redis_client(docker_stack):
     """Synchronous Redis client connected to the test stack."""
-    client = sync_redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0)
+    client = sync_redis.Redis(
+        host=REDIS_HOST, port=REDIS_PORT, db=0, password=REDIS_PASSWORD
+    )
     client.ping()   # Fail fast if Redis is unreachable
     yield client
     client.close()
