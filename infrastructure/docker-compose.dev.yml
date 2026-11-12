@@ -10,18 +10,29 @@ version: "3.8"
 services:
   redis:
     ports:
-      - "6379:6379"                                   # Already exposed in base, but explicit here
+      - "127.0.0.1:6379:6379"                         # Loopback only — base compose publishes nothing.
+                                                      # Still requires AUTH (REDISCLI_AUTH / -a).
 
   # ── Redis Web UI for Visual Debugging ───────────────────────────────
   # Access at http://localhost:8081 to inspect Pub/Sub channels,
   # cooldown keys, and general Redis state.
+  # Requires REDIS_COMMANDER_USER / REDIS_COMMANDER_PASSWORD in
+  # infrastructure/.env (compose aborts if either is unset).
   redis-commander:
-    image: rediscommander/redis-commander:latest
+    # Pinned: the Docker Hub `rediscommander/redis-commander:latest` image has
+    # not been rebuilt since 2021; GHCR is the maintained registry.
+    image: ghcr.io/joeferner/redis-commander:0.9.1
     container_name: pulse-redis-commander
     environment:
-      - REDIS_HOSTS=local:redis:6379
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password  # Redis AUTH via Docker secret
+      - HTTP_USER=${REDIS_COMMANDER_USER:?set REDIS_COMMANDER_USER in infrastructure/.env}
+      - HTTP_PASSWORD=${REDIS_COMMANDER_PASSWORD:?set REDIS_COMMANDER_PASSWORD in infrastructure/.env}
+    secrets:
+      - redis_password
     ports:
-      - "8081:8081"                                   # Access at http://localhost:8081
+      - "127.0.0.1:8081:8081"                         # Loopback only — http://localhost:8081
     depends_on:
       - redis
     labels:
