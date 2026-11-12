@@ -6,18 +6,22 @@ This directory holds **local-only** secret material consumed by
 
 ## Files you must create locally
 
-| File                     | Phase | Consumed by                              |
-| ------------------------ | ----- | ---------------------------------------- |
-| `postgres_password.txt`  | 1     | `timescaledb` (`POSTGRES_PASSWORD_FILE`) |
-| `redis_password.txt`     | 2     | `redis` (auth wiring — not yet attached) |
+| File                     | Phase | Consumed by                                                        |
+| ------------------------ | ----- | ------------------------------------------------------------------ |
+| `postgres_password.txt`  | 1     | `timescaledb` (`POSTGRES_PASSWORD_FILE`)                           |
+| `redis_password.txt`     | 2     | `redis` (`--requirepass`), `pulse-agent` / `pulse-backend` (`REDIS_PASSWORD_FILE`), `redis-commander` (dev) |
 
 Create them next to this README, for example:
 
 ```bash
 # Single line, NO trailing newline
 printf '%s' 'your-strong-postgres-password' > infrastructure/secrets/postgres_password.txt
-printf '%s' 'your-strong-redis-password'    > infrastructure/secrets/redis_password.txt
+printf '%s' "$(openssl rand -hex 32)"        > infrastructure/secrets/redis_password.txt
 ```
+
+Both files are **required** — `docker compose` aborts if either is missing, and
+the Redis container refuses to start if `redis_password.txt` is empty or still
+contains `__SET_ME__`.
 
 ## Rules
 
@@ -30,13 +34,23 @@ printf '%s' 'your-strong-redis-password'    > infrastructure/secrets/redis_passw
 - These `*.txt` files are **gitignored** (see the root `.gitignore` entry
   `infrastructure/secrets/*.txt`). Only `.gitkeep` and this `README.md` are
   tracked. Committing a real password file is a secret leak.
-- Permissions: on Linux/macOS consider `chmod 600` on the payload files.
+- Permissions: compose file-based secrets are plain bind mounts, so the file's
+  host permissions apply inside the container. `pulse-agent` and
+  `redis-commander` run as **non-root** users, so `redis_password.txt` must be
+  readable by them — `chmod 644` on a single-user dev box, or `chown` it to the
+  container UID. `chmod 600` is fine for `postgres_password.txt` (read by the
+  root-run TimescaleDB entrypoint).
 
-## Phase 1 scope
+## Redis password: single source of truth
 
-Only `postgres_password` is declared in the compose `secrets:` block and
-attached to the `timescaledb` service. `redis_password.txt` is documented here
-so it can be created ahead of time, but it is intentionally **not** referenced
-by `docker-compose.yml` yet — declaring an unused file-based secret whose path
-may not exist would make `docker compose` fail. Redis secret wiring lands in
-Phase 2.
+Unlike Postgres, the Redis password is **not** duplicated in
+`infrastructure/.env`. Redis, the agent and the backend all read
+`/run/secrets/redis_password`, so there is nothing to keep in sync. Host-side
+tools that talk to Redis directly need it exported:
+
+```bash
+export PULSE_REDIS_PASSWORD="$(cat infrastructure/secrets/redis_password.txt)"  # integration tests
+export REDISCLI_AUTH="$PULSE_REDIS_PASSWORD"                                  # redis-cli
+```
+
+The integration tests fall back to reading this file automatically.
