@@ -11,6 +11,12 @@
 #   The Postgres password is additionally delivered to TimescaleDB as a
 #   file-based Docker secret from ./secrets/postgres_password.txt, which is
 #   gitignored too (see ./secrets/README.md).
+#
+# Redis auth (Phase 2): the Redis password lives ONLY in the Docker secret
+#   ./secrets/redis_password.txt. Redis, the agent and the backend all read
+#   it from /run/secrets/redis_password — it is never placed in an env var,
+#   so it does not show up in `docker inspect`. Redis is no longer published
+#   on the host (use docker-compose.dev.yml for loopback-only debug access).
 # ═══════════════════════════════════════════════════════════════════════
 
 services:
@@ -21,14 +27,29 @@ services:
   redis:
     image: redis:7-alpine
     container_name: pulse-redis
-    ports:
-      - "6379:6379"                                   # Expose for local debugging
+    # No `ports:` — Redis is reachable only on the Docker network (Phase 2).
     volumes:
       - ./config/redis.conf:/usr/local/etc/redis/redis.conf:ro  # Custom config
       - redis-data:/data                              # Volume mount (persistence disabled in config)
-    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    secrets:
+      - redis_password                                # Mounted at /run/secrets/redis_password
+    # Read the password from the secret, refuse to start without one, then
+    # hand over to the image entrypoint so redis-server still drops root
+    # privileges (`sh` as the first arg would otherwise bypass su-exec).
+    command:
+      - sh
+      - -c
+      - |
+        p="$$(cat /run/secrets/redis_password)"
+        if [ -z "$$p" ] || [ "$$p" = "__SET_ME__" ]; then
+          echo "FATAL: /run/secrets/redis_password is empty or still __SET_ME__" >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh redis-server /usr/local/etc/redis/redis.conf --requirepass "$$p"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]              # Returns PONG if healthy
+      # REDISCLI_AUTH keeps the password out of redis-cli's argv. Unauthenticated
+      # PING returns NOAUTH, so grep for PONG rather than trusting the exit code.
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
       interval: 5s                                    # Check every 5 seconds
       timeout: 3s                                     # Fail if no response in 3s
       retries: 5                                      # Mark unhealthy after 5 consecutive failures
@@ -87,6 +108,7 @@ services:
       - PIPELINE_ID=dev-local                         # Required: identifies this pipeline
       - REDIS_HOST=redis                              # Docker DNS resolves to redis container
       - REDIS_PORT=6379
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password  # Redis AUTH (Phase 2)
       - POLL_INTERVAL_SEC=3                           # Scrape every 3 seconds
       - DOCKER_SOCKET=/var/run/docker.sock
       - EXCLUDE_CONTAINERS=pulse-agent,pulse-redis    # Don't monitor yourself or Redis
@@ -94,6 +116,8 @@ services:
       - LOG_FORMAT=json
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro  # Read-only Docker socket
+    secrets:
+      - redis_password
     group_add:
       - "${DOCKER_GID:-999}"
     depends_on:
@@ -160,6 +184,7 @@ services:
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password  # Redis AUTH (Phase 2)
       # Credentials are interpolated from infrastructure/.env at compose
       # runtime — no literal password is stored in this file. POSTGRES_PASSWORD
       # must match the content of ./secrets/postgres_password.txt.
@@ -179,6 +204,8 @@ services:
       - "8000:8000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock      # Write access for remediation commands
+    secrets:
+      - redis_password
     depends_on:
       redis:
         condition: service_healthy
@@ -249,10 +276,10 @@ volumes:
 # gitignored — create them locally (see ./secrets/README.md). Each must be a
 # single line with NO trailing newline.
 #
-# Only postgres_password is declared and attached (to timescaledb) in Phase 1.
-# redis_password is intentionally NOT declared yet: referencing a file that may
-# not exist would make `docker compose` fail on an unused secret. Redis secret
-# wiring lands in Phase 2.
+#   postgres_password -> timescaledb                          (Phase 1)
+#   redis_password    -> redis, pulse-agent, pulse-backend    (Phase 2)
 secrets:
   postgres_password:
     file: ./secrets/postgres_password.txt
+  redis_password:
+    file: ./secrets/redis_password.txt
