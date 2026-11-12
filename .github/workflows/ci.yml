@@ -120,6 +120,14 @@ jobs:
     needs: [backend-test, frontend-lint]
     # Only run E2E on main branch pushes and PRs targeting main — skip on feature branches
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    env:
+      # Phase 2 (Redis hardening): the base compose file no longer publishes
+      # Redis on the host, but the E2E tests inject metrics straight into the
+      # stream. A CI-only override (generated below) re-publishes it on
+      # loopback. COMPOSE_FILE makes every `docker compose` call in this job —
+      # including the one inside the pytest docker_stack fixture — use both
+      # files, so a later `up` never recreates Redis without the port.
+      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
 
     steps:
       - uses: actions/checkout@v4
@@ -141,14 +149,18 @@ jobs:
       # Generate both here with throwaway CI-only credentials. Paths are
       # relative to the repo root (the default working directory); the next
       # step does `cd infrastructure`, which is where compose auto-loads .env
-      # and resolves ./secrets/ from. REDIS_PASSWORD is intentionally omitted:
-      # docker-compose.yml does not interpolate it yet (that is Phase 2).
-      - name: Create Phase 1 secret material
+      # and resolves ./secrets/ from.
+      - name: Create Phase 1/2 secret material
         run: |
           mkdir -p infrastructure/secrets
           # Single line, NO trailing newline — Docker mounts the file verbatim,
           # so a stray newline would become part of the password.
           printf '%s' 'ci_integration_only' > infrastructure/secrets/postgres_password.txt
+          # Phase 2: Redis AUTH. Random per run; read by redis, pulse-agent and
+          # pulse-backend from /run/secrets/redis_password. Mode 644 because the
+          # agent runs as a non-root user inside its container.
+          printf '%s' "$(openssl rand -hex 32)" > infrastructure/secrets/redis_password.txt
+          chmod 644 infrastructure/secrets/redis_password.txt
           # POSTGRES_PASSWORD must match the secret file byte-for-byte so the
           # backend's interpolated DATABASE_URL authenticates against the
           # password TimescaleDB was initialised with.
@@ -161,6 +173,12 @@ jobs:
           # diagnose from CI logs.
           [ "$(cat infrastructure/secrets/postgres_password.txt)" = "$(sed -n 's/^POSTGRES_PASSWORD=//p' infrastructure/.env)" ] \
             || { echo "::error::Postgres password drift between infrastructure/.env and infrastructure/secrets/postgres_password.txt"; exit 1; }
+          # Loopback-only Redis port for the E2E metric injector (see job env).
+          printf '%s\n' \
+            'services:' \
+            '  redis:' \
+            '    ports:' \
+            '      - "127.0.0.1:6379:6379"' > infrastructure/docker-compose.ci.yml
 
       - name: Start Docker Compose stack
         run: |
@@ -183,7 +201,10 @@ jobs:
           PULSE_REDIS_HOST: localhost
           PULSE_REDIS_PORT: 6379
           PULSE_KEEP_STACK: "1"   # Don't double-teardown
+        # PULSE_REDIS_PASSWORD is exported from the secret file; the test module
+        # would also fall back to reading it directly.
         run: |
+          export PULSE_REDIS_PASSWORD="$(cat infrastructure/secrets/redis_password.txt)"
           pytest tests/integration/ -v \
             --tb=short \
             --timeout=120
