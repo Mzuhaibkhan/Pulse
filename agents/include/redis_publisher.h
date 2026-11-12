@@ -52,6 +52,7 @@ public:
      *
      * @param host           Redis hostname (e.g., "redis" for Docker DNS)
      * @param port           Redis port (default: 6379)
+     * @param password       Redis AUTH password; empty = skip AUTH
      * @param pipeline_id    Pipeline identifier for stream naming and payload tagging
      * @param agent_version  Version string to embed in payloads (e.g., "1.1.0")
      * @param host_hostname  Hostname of the machine running the agent (auto-resolved if empty)
@@ -61,6 +62,7 @@ public:
      */
     RedisPublisher(const std::string& host,
                    int port,
+                   const std::string& password,
                    const std::string& pipeline_id,
                    const std::string& agent_version = "1.1.0",
                    const std::string& host_hostname = "");
@@ -77,7 +79,8 @@ public:
     /**
      * Establish connection to Redis.
      *
-     * Uses redisConnectWithTimeout (1.5s). Resets backoff on success.
+     * Uses redisConnectWithTimeout (1.5s), then issues AUTH when a password
+     * is configured. Resets backoff on success.
      *
      * @return true if connected successfully, false otherwise
      */
@@ -140,6 +143,7 @@ private:
     // ── Configuration ──
     std::string host_;
     int         port_;
+    std::string password_;         ///< Never logged
     std::string pipeline_id_;
     std::string agent_version_;
     std::string host_hostname_;

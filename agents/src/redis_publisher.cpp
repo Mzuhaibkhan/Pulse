@@ -21,11 +21,13 @@ using namespace std::chrono;
 
 RedisPublisher::RedisPublisher(const std::string& host,
                                int port,
+                               const std::string& password,
                                const std::string& pipeline_id,
                                const std::string& agent_version,
                                const std::string& host_hostname)
     : host_(host)
     , port_(port)
+    , password_(password)
     , pipeline_id_(pipeline_id)
     , agent_version_(agent_version)
     , host_hostname_(host_hostname)
@@ -109,8 +111,27 @@ bool RedisPublisher::connect() {
         return false;
     }
 
+    // Phase 2 (Redis hardening): authenticate before any other command.
+    // %b keeps the password binary-safe; the password itself is never logged.
+    if (!password_.empty()) {
+        redisReply* reply = static_cast<redisReply*>(
+            redisCommand(context_, "AUTH %b", password_.data(), password_.size())
+        );
+        if (!reply || reply->type == REDIS_REPLY_ERROR) {
+            std::cerr << "[RedisPublisher] AUTH failed: "
+                      << (reply ? reply->str : context_->errstr)
+                      << " (" << host_ << ":" << port_ << ")\n";
+            if (reply) freeReplyObject(reply);
+            redisFree(context_);
+            context_ = nullptr;
+            return false;
+        }
+        freeReplyObject(reply);
+    }
+
     std::cerr << "[RedisPublisher] Connected to Redis at "
               << host_ << ":" << port_
+              << ", auth=" << (password_.empty() ? "off" : "on")
               << ", stream=" << stream_key_ << "\n";
 
     // Reset backoff on success

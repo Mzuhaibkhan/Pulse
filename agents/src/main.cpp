@@ -186,6 +186,7 @@ int main(int argc, char* argv[]) {
         {"version",            config.agent_version},
         {"pipeline_id",        config.pipeline_id},
         {"redis",              config.redis_host + ":" + std::to_string(config.redis_port)},
+        {"redis_auth",         !config.redis_password.empty()},   // flag only, never the value
         {"poll_interval_sec",  config.poll_interval_sec},
         {"docker_socket",      config.docker_socket},
         {"exclude_count",      (int)config.exclude_containers.size()},
@@ -206,6 +207,7 @@ int main(int argc, char* argv[]) {
     RedisPublisher  redis(
         config.redis_host,
         config.redis_port,
+        config.redis_password,
         config.pipeline_id,
         config.agent_version
         // host_hostname auto-resolved in RedisPublisher constructor

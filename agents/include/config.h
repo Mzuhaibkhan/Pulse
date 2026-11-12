@@ -20,6 +20,11 @@ struct AgentConfig {
     // ── Redis ──
     std::string redis_host = "localhost";
     int redis_port = 6379;
+    std::string redis_password;                     ///< AUTH password; empty = no AUTH
+    std::string redis_password_file;                ///< e.g. /run/secrets/redis_password
+                                                    ///< (overrides redis_password)
+    std::string secret_load_error;                  ///< Set by parse_config if the
+                                                    ///< password file is unreadable
 
     // ── Polling ──
     int poll_interval_sec = 3;                      ///< 1-60 seconds
@@ -64,6 +69,7 @@ struct AgentConfig {
  *   --pipeline-id=<value>    or  -p <value>
  *   --redis-host=<value>
  *   --redis-port=<value>
+ *   --redis-password-file=<path>
  *   --poll-interval=<value>  or  -i <value>
  *   --docker-socket=<value>
  *   --exclude=<csv>
@@ -73,8 +79,11 @@ struct AgentConfig {
  *   --version                or  -v      (prints version and exits)
  *
  * Environment variables:
- *   PIPELINE_ID, REDIS_HOST, REDIS_PORT, POLL_INTERVAL_SEC,
- *   DOCKER_SOCKET, EXCLUDE_CONTAINERS, LOG_LEVEL, LOG_FORMAT
+ *   PIPELINE_ID, REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_PASSWORD_FILE,
+ *   POLL_INTERVAL_SEC, DOCKER_SOCKET, EXCLUDE_CONTAINERS, LOG_LEVEL, LOG_FORMAT
+ *
+ * The Redis password is deliberately NOT accepted as a CLI argument — argv is
+ * visible to every process on the host via /proc. Prefer REDIS_PASSWORD_FILE.
  */
 AgentConfig parse_config(int argc, char* argv[]);
 
