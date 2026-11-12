@@ -13,9 +13,16 @@ Security note (Phase 1 — Secrets Management):
   The database connection URLs have NO defaults. They must be provided via the
   environment or a .env file, and their password component is validated
   against a blocklist of well-known credentials.
+
+Security note (Phase 2 — Redis Hardening):
+  Redis requires AUTH in the Docker stack. The password is read from
+  REDIS_PASSWORD_FILE (a Docker secret) or, for local development, from
+  REDIS_PASSWORD. Every Redis client passes `settings.redis_password`.
 """
 
-from pydantic import field_validator
+from pathlib import Path
+
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
 from typing import List, Optional
 from urllib.parse import urlparse
@@ -28,6 +35,10 @@ INSECURE_DB_PASSWORDS = frozenset(
     {"pulse_secret", "postgres", "changeme", "password", ""}
 )
 
+# Template placeholder used across the *.env.example files. Sending it as a
+# real AUTH password would only ever produce a confusing WRONGPASS error.
+PLACEHOLDER_SECRET = "__SET_ME__"
+
 
 class Settings(BaseSettings):
     """Application-wide configuration. All values can be overridden via env vars."""
@@ -37,9 +48,12 @@ class Settings(BaseSettings):
     redis_port: int = 6379
     redis_db: int = 0
     redis_password: Optional[str] = None
-    # Optional Redis AUTH password. Declared in Phase 1 so the value can be
-    # supplied via env var / .env; it is deliberately NOT wired into any Redis
-    # client yet (that is Phase 2). None/empty = Redis runs unauthenticated.
+    # Redis AUTH password. None/empty = connect without AUTH (local Redis only;
+    # the Docker stack always requires a password).
+    redis_password_file: Optional[str] = None
+    # Path to a file holding the Redis password (e.g. the Docker secret
+    # /run/secrets/redis_password). Takes precedence over redis_password.
+    # Trailing newlines are stripped, matching `$(cat ...)` on the server side.
 
     # ── Database ──
     # REQUIRED — no insecure defaults. Supply both via environment variables
@@ -108,6 +122,33 @@ class Settings(BaseSettings):
                 "(and empty)."
             )
         return value
+
+    @model_validator(mode="after")
+    def _resolve_redis_password(self) -> "Settings":
+        """Load the Redis password from redis_password_file when configured.
+
+        Normalises an empty password to None and rejects the template
+        placeholder so a copied-but-unedited .env fails fast at startup.
+        """
+        if self.redis_password_file:
+            try:
+                secret = Path(self.redis_password_file).read_text(encoding="utf-8")
+            except OSError as exc:
+                raise ValueError(
+                    f"Cannot read REDIS_PASSWORD_FILE "
+                    f"({self.redis_password_file}): {exc.strerror}"
+                ) from exc
+            self.redis_password = secret.rstrip("\n")
+
+        if not self.redis_password:
+            self.redis_password = None
+        elif self.redis_password == PLACEHOLDER_SECRET:
+            raise ValueError(
+                f"Redis password is still the {PLACEHOLDER_SECRET} placeholder. "
+                "Set REDIS_PASSWORD / REDIS_PASSWORD_FILE to the real value, "
+                "or leave it empty for an unauthenticated local Redis."
+            )
+        return self
 
     class Config:
         env_file = ".env"
