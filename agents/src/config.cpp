@@ -71,6 +71,8 @@ void print_usage(const char* program_name) {
         "  -i, --poll-interval=<sec>    Polling interval in seconds 1-60 [default: 3]\n"
         "      --docker-socket=<path>   Docker Unix socket path\n"
         "                               [default: /var/run/docker.sock]\n"
+        "      --docker-host=<url>      Docker API endpoint, tcp://host:port or\n"
+        "                               unix:///path (overrides --docker-socket)\n"
         "      --exclude=<csv>          Comma-separated container names to exclude\n"
         "                               [default: pulse-agent,redis]\n"
         "      --log-level=<level>      debug | info | warn | error [default: info]\n"
@@ -80,7 +82,8 @@ void print_usage(const char* program_name) {
         "\n"
         "Environment variables (overridden by CLI flags):\n"
         "  PIPELINE_ID, REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_PASSWORD_FILE,\n"
-        "  POLL_INTERVAL_SEC, DOCKER_SOCKET, EXCLUDE_CONTAINERS, LOG_LEVEL, LOG_FORMAT\n"
+        "  POLL_INTERVAL_SEC, DOCKER_SOCKET, DOCKER_HOST, EXCLUDE_CONTAINERS,\n"
+        "  LOG_LEVEL, LOG_FORMAT\n"
         "\n"
         "Examples:\n"
         "  " << program_name << " --pipeline-id=prod-payments --redis-host=redis\n"
@@ -93,8 +96,11 @@ void print_usage(const char* program_name) {
 std::string AgentConfig::validate() const {
     if (pipeline_id.empty())
         return "PIPELINE_ID is required. Set via --pipeline-id=<id> or PIPELINE_ID env var.";
-    if (docker_socket.empty())
+    if (docker_socket.empty() && docker_host.empty())
         return "DOCKER_SOCKET cannot be empty.";
+    if (!docker_host.empty() &&
+        docker_host.rfind("tcp://", 0) != 0 && docker_host.rfind("unix://", 0) != 0)
+        return "DOCKER_HOST must start with tcp:// or unix://. Got: " + docker_host;
     if (redis_host.empty())
         return "REDIS_HOST cannot be empty.";
     if (redis_port < 1 || redis_port > 65535)
@@ -125,7 +131,7 @@ std::string AgentConfig::validate() const {
 std::string AgentConfig::to_string() const {
     std::ostringstream oss;
     oss << "pipeline_id="     << pipeline_id
-        << " docker_socket="  << docker_socket
+        << " docker="         << docker_endpoint()
         << " redis="          << redis_host << ":" << redis_port
         << " redis_auth="     << (redis_password.empty() ? "off" : "on")   // never the value
         << " poll_interval="  << poll_interval_sec << "s"
@@ -160,6 +166,8 @@ AgentConfig parse_config(int argc, char* argv[]) {
 
     std::string env_sock = get_env("DOCKER_SOCKET");
     if (!env_sock.empty()) config.docker_socket = env_sock;
+
+    config.docker_host = get_env("DOCKER_HOST");
 
     std::string env_exclude = get_env("EXCLUDE_CONTAINERS");
     if (!env_exclude.empty()) config.exclude_containers = split_csv(env_exclude);
@@ -196,6 +204,7 @@ AgentConfig parse_config(int argc, char* argv[]) {
             else if (key == "--redis-password-file") config.redis_password_file = val;
             else if (key == "--poll-interval")  { try { config.poll_interval_sec = std::stoi(val); } catch (...) {} }
             else if (key == "--docker-socket")  config.docker_socket      = val;
+            else if (key == "--docker-host")    config.docker_host        = val;
             else if (key == "--exclude")        config.exclude_containers = split_csv(val);
             else if (key == "--log-level")      config.log_level          = val;
             else if (key == "--log-format")     config.log_format         = val;

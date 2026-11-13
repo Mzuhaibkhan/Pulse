@@ -16,6 +16,9 @@ struct AgentConfig {
 
     // ── Docker ──
     std::string docker_socket = "/var/run/docker.sock";
+    std::string docker_host;                        ///< tcp://host:port or unix:///path;
+                                                    ///< overrides docker_socket when set
+                                                    ///< (Phase 4: socket proxy)
 
     // ── Redis ──
     std::string redis_host = "localhost";
@@ -51,6 +54,14 @@ struct AgentConfig {
      * Return a human-readable configuration summary string.
      */
     std::string to_string() const;
+
+    /**
+     * Docker endpoint handed to DockerClient: docker_host when set,
+     * otherwise the docker_socket path.
+     */
+    const std::string& docker_endpoint() const {
+        return docker_host.empty() ? docker_socket : docker_host;
+    }
 };
 
 // ═══════════════════════════════════════════════════════════════════
@@ -72,6 +83,7 @@ struct AgentConfig {
  *   --redis-password-file=<path>
  *   --poll-interval=<value>  or  -i <value>
  *   --docker-socket=<value>
+ *   --docker-host=<value>    (tcp://host:port or unix:///path; wins over --docker-socket)
  *   --exclude=<csv>
  *   --log-level=<value>
  *   --log-format=<value>
@@ -80,7 +92,8 @@ struct AgentConfig {
  *
  * Environment variables:
  *   PIPELINE_ID, REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_PASSWORD_FILE,
- *   POLL_INTERVAL_SEC, DOCKER_SOCKET, EXCLUDE_CONTAINERS, LOG_LEVEL, LOG_FORMAT
+ *   POLL_INTERVAL_SEC, DOCKER_SOCKET, DOCKER_HOST, EXCLUDE_CONTAINERS, LOG_LEVEL,
+ *   LOG_FORMAT
  *
  * The Redis password is deliberately NOT accepted as a CLI argument — argv is
  * visible to every process on the host via /proc. Prefer REDIS_PASSWORD_FILE.

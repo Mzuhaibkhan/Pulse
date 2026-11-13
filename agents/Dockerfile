@@ -9,8 +9,11 @@
 # Build:  docker build -t pulse-agent .
 # Run:    docker run --rm \
 #           -e PIPELINE_ID=dev-local \
-#           -v /var/run/docker.sock:/var/run/docker.sock:ro \
+#           -e DOCKER_HOST=tcp://docker-socket-proxy-agent:2375 \
 #           pulse-agent
+#         (The compose stack routes the agent through a read-only
+#          docker-socket-proxy; a plain `-v /var/run/docker.sock:...:ro`
+#          mount with DOCKER_SOCKET still works for ad-hoc local runs.)
 #
 # Final image size: ~50 MB  (vs ~800 MB for the full gcc image)
 # ═══════════════════════════════════════════════════════════════════

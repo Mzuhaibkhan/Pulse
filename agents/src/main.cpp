@@ -188,7 +188,7 @@ int main(int argc, char* argv[]) {
         {"redis",              config.redis_host + ":" + std::to_string(config.redis_port)},
         {"redis_auth",         !config.redis_password.empty()},   // flag only, never the value
         {"poll_interval_sec",  config.poll_interval_sec},
-        {"docker_socket",      config.docker_socket},
+        {"docker_endpoint",    config.docker_endpoint()},
         {"exclude_count",      (int)config.exclude_containers.size()},
         {"log_level",          config.log_level},
         {"log_format",         config.log_format},
@@ -202,7 +202,7 @@ int main(int argc, char* argv[]) {
     setup_signal_handlers();
 
     // ── Step 4: Initialize Modules ──
-    DockerClient    docker_client(config.docker_socket);
+    DockerClient    docker_client(config.docker_endpoint());
     MetricParser    parser;
     RedisPublisher  redis(
         config.redis_host,
@@ -213,8 +213,8 @@ int main(int argc, char* argv[]) {
         // host_hostname auto-resolved in RedisPublisher constructor
     );
 
-    // ── Step 5: Validate Docker Socket (fail fast) ──
-    log.info("Validating Docker socket connectivity...");
+    // ── Step 5: Validate Docker API connectivity (fail fast) ──
+    log.info("Validating Docker API connectivity...");
 
     auto test_containers = docker_client.list_containers(
         config.exclude_containers,
@@ -224,8 +224,8 @@ int main(int argc, char* argv[]) {
 
     if (docker_client.get_circuit_state() != CircuitState::CLOSED) {
         log.error("Cannot connect to Docker daemon", {
-            {"socket_path", config.docker_socket},
-            {"hint",        "Ensure Docker is running and socket is mounted"}
+            {"docker_endpoint", config.docker_endpoint()},
+            {"hint",            "Ensure Docker is running and the socket proxy (DOCKER_HOST) or socket mount is reachable"}
         });
         return 1;
     }
