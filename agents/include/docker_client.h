@@ -50,11 +50,14 @@ public:
 // ═══════════════════════════════════════════════════════════════════
 
 /**
- * Communicates with the Docker daemon via Unix Domain Socket.
+ * Communicates with the Docker Engine API over a Unix Domain Socket or TCP.
  *
- * Uses libcurl configured with CURLOPT_UNIX_SOCKET_PATH to perform
- * HTTP requests over the Docker socket. Maintains a single persistent
- * CURL handle to avoid reconnection overhead on every poll cycle.
+ * Unix socket mode uses libcurl's CURLOPT_UNIX_SOCKET_PATH to perform HTTP
+ * requests over the Docker socket. TCP mode (tcp://host:port) talks plain
+ * HTTP to a Docker API endpoint — in the Docker stack this is the read-only
+ * docker-socket-proxy-agent, so the agent never mounts the host socket
+ * (Phase 4). Maintains a single persistent CURL handle to avoid reconnection
+ * overhead on every poll cycle.
  *
  * Implements a circuit breaker pattern to prevent CPU spin-looping
  * when the Docker daemon is unresponsive.
@@ -65,21 +68,27 @@ public:
 class DockerClient {
 public:
     /**
-     * Construct a DockerClient connected to the specified Docker socket.
+     * Construct a DockerClient connected to the specified Docker endpoint.
      *
-     * @param socket_path  Path to Docker Unix socket (default: /var/run/docker.sock)
-     * @throws DockerApiError  If libcurl initialization fails
+     * @param endpoint  One of:
+     *                    - "tcp://host:port"  → plain HTTP to http://host:port
+     *                    - "unix:///path"     → Unix socket at /path
+     *                    - "/path"            → Unix socket at /path (legacy form)
+     *                  Default: /var/run/docker.sock
+     * @throws DockerApiError  If libcurl initialization fails or the endpoint
+     *                         scheme is unsupported
      *
      * Implementation:
      *   1. Call curl_easy_init() — if returns nullptr, throw DockerApiError
-     *   2. Set CURLOPT_UNIX_SOCKET_PATH to socket_path
+     *   2. Unix endpoint: set CURLOPT_UNIX_SOCKET_PATH, base URL http://localhost
+     *      TCP endpoint:  base URL http://host:port, bypass any HTTP proxy env
      *   3. Set CURLOPT_TIMEOUT to 5 (seconds)
      *   4. Set CURLOPT_CONNECTTIMEOUT to 3 (seconds)
      *   5. Set CURLOPT_NOSIGNAL to 1 (required for multi-threaded libcurl safety)
      *   6. Initialize circuit breaker to CLOSED state
      *   7. Initialize consecutive_failures_ to 0
      */
-    explicit DockerClient(const std::string& socket_path = "/var/run/docker.sock");
+    explicit DockerClient(const std::string& endpoint = "/var/run/docker.sock");
 
     /**
      * Destructor — cleans up CURL handle.
@@ -174,7 +183,8 @@ public:
     size_t get_last_container_count() const;
 
 private:
-    std::string socket_path_;
+    std::string socket_path_;   // Empty in TCP mode
+    std::string base_url_;      // "http://localhost" (Unix socket) or "http://host:port" (TCP)
     CURL* curl_handle_;
     size_t last_container_count_;
 
@@ -188,7 +198,7 @@ private:
     static constexpr int CIRCUIT_RECOVERY_SECONDS = 30;     // Time in OPEN before HALF_OPEN
 
     /**
-     * Perform an HTTP GET request over the Unix Domain Socket.
+     * Perform an HTTP GET request against the configured Docker endpoint.
      *
      * @param endpoint  The HTTP path (e.g., "/containers/json")
      * @return Response body as a string
@@ -196,9 +206,9 @@ private:
      *
      * Implementation:
      *   1. Create empty response string: std::string response_body
-     *   2. Set CURLOPT_URL to "http://localhost" + endpoint
-     *      (The "localhost" is ignored — connection goes through Unix socket,
-     *       but libcurl requires a valid URL format)
+     *   2. Set CURLOPT_URL to base_url_ + endpoint
+     *      (For Unix sockets the "localhost" host is ignored — the connection
+     *       goes through the socket, but libcurl requires a valid URL format)
      *   3. Set CURLOPT_WRITEFUNCTION to write_callback
      *   4. Set CURLOPT_WRITEDATA to &response_body
      *   5. Set CURLOPT_HTTPGET to 1L (ensure GET method)

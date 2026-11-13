@@ -14,14 +14,45 @@ using json = nlohmann::json;
 // CONSTRUCTOR
 // ═══════════════════════════════════════════════════════════════════
 
-DockerClient::DockerClient(const std::string& socket_path)
-    : socket_path_(socket_path)
+DockerClient::DockerClient(const std::string& endpoint)
+    : socket_path_()
+    , base_url_("http://localhost")
     , curl_handle_(nullptr)
     , last_container_count_(0)
     , circuit_state_(CircuitState::CLOSED)
     , consecutive_failures_(0)
     , circuit_open_time_()
 {
+    // Step 0: Resolve the endpoint BEFORE acquiring the CURL handle, so an
+    // invalid value cannot leak it. Accepted forms mirror DOCKER_HOST:
+    //   tcp://host:port  — Docker API over TCP (e.g. docker-socket-proxy)
+    //   unix:///path     — Unix socket
+    //   /path            — Unix socket (legacy DOCKER_SOCKET form)
+    const std::string tcp_scheme = "tcp://";
+    const std::string unix_scheme = "unix://";
+    if (endpoint.rfind(tcp_scheme, 0) == 0) {
+        std::string authority = endpoint.substr(tcp_scheme.size());
+        while (!authority.empty() && authority.back() == '/') {
+            authority.pop_back();
+        }
+        if (authority.empty() || authority.find('/') != std::string::npos) {
+            throw DockerApiError("Invalid Docker TCP endpoint (expected tcp://host:port): " + endpoint);
+        }
+        base_url_ = "http://" + authority;
+    } else if (endpoint.rfind(unix_scheme, 0) == 0) {
+        socket_path_ = endpoint.substr(unix_scheme.size());
+        if (socket_path_.empty()) {
+            throw DockerApiError("Docker socket path must not be empty");
+        }
+    } else if (endpoint.find("://") != std::string::npos) {
+        throw DockerApiError("Unsupported Docker endpoint scheme (use tcp:// or unix://): " + endpoint);
+    } else {
+        if (endpoint.empty()) {
+            throw DockerApiError("Docker socket path must not be empty");
+        }
+        socket_path_ = endpoint;
+    }
+
     // Step 1: Initialize libcurl globally (safe to call multiple times)
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
@@ -31,8 +62,15 @@ DockerClient::DockerClient(const std::string& socket_path)
         throw DockerApiError("Failed to initialize libcurl handle");
     }
 
-    // Step 3: Configure for Unix Domain Socket communication
-    curl_easy_setopt(curl_handle_, CURLOPT_UNIX_SOCKET_PATH, socket_path_.c_str());
+    // Step 3: Configure the transport
+    if (!socket_path_.empty()) {
+        // Unix Domain Socket communication
+        curl_easy_setopt(curl_handle_, CURLOPT_UNIX_SOCKET_PATH, socket_path_.c_str());
+    } else {
+        // TCP: never route Docker API calls through an http_proxy/HTTPS_PROXY
+        // picked up from the environment.
+        curl_easy_setopt(curl_handle_, CURLOPT_NOPROXY, "*");
+    }
 
     // Step 4: Set timeouts
     curl_easy_setopt(curl_handle_, CURLOPT_TIMEOUT, 5L);        // 5 second total timeout
@@ -64,6 +102,7 @@ DockerClient::~DockerClient() {
 
 DockerClient::DockerClient(DockerClient&& other) noexcept
     : socket_path_(std::move(other.socket_path_))
+    , base_url_(std::move(other.base_url_))
     , curl_handle_(other.curl_handle_)
     , last_container_count_(other.last_container_count_)
     , circuit_state_(other.circuit_state_)
@@ -81,6 +120,7 @@ DockerClient& DockerClient::operator=(DockerClient&& other) noexcept {
         }
         // Transfer ownership
         socket_path_ = std::move(other.socket_path_);
+        base_url_ = std::move(other.base_url_);
         curl_handle_ = other.curl_handle_;
         last_container_count_ = other.last_container_count_;
         circuit_state_ = other.circuit_state_;
@@ -219,9 +259,9 @@ std::string DockerClient::get_container_stats(const std::string& container_id) {
 std::string DockerClient::http_get(const std::string& endpoint) {
     std::string response_body;
 
-    // The hostname is ignored for Unix socket connections,
-    // but libcurl requires a valid URL format
-    std::string url = "http://localhost" + endpoint;
+    // For Unix sockets the "localhost" host is ignored, but libcurl requires
+    // a valid URL format; for TCP base_url_ is http://host:port
+    std::string url = base_url_ + endpoint;
 
     curl_easy_setopt(curl_handle_, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl_handle_, CURLOPT_WRITEFUNCTION, write_callback);
