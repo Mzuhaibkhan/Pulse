@@ -150,7 +150,7 @@ jobs:
       # relative to the repo root (the default working directory); the next
       # step does `cd infrastructure`, which is where compose auto-loads .env
       # and resolves ./secrets/ from.
-      - name: Create Phase 1/2 secret material
+      - name: Create Phase 1/2/3 secret material
         run: |
           mkdir -p infrastructure/secrets
           # Single line, NO trailing newline — Docker mounts the file verbatim,
@@ -161,18 +161,27 @@ jobs:
           # agent runs as a non-root user inside its container.
           printf '%s' "$(openssl rand -hex 32)" > infrastructure/secrets/redis_password.txt
           chmod 644 infrastructure/secrets/redis_password.txt
-          # POSTGRES_PASSWORD must match the secret file byte-for-byte so the
-          # backend's interpolated DATABASE_URL authenticates against the
-          # password TimescaleDB was initialised with.
+          # Phase 3: password of the least-privilege `pulse_app` role that the
+          # backend connects as. init.sql reads it via psql running as the
+          # postgres user, hence mode 644.
+          APP_PW="$(openssl rand -hex 32)"
+          printf '%s' "$APP_PW" > infrastructure/secrets/postgres_app_password.txt
+          chmod 644 infrastructure/secrets/postgres_app_password.txt
+          # The .env values must match the secret files byte-for-byte:
+          # POSTGRES_APP_PASSWORD is interpolated into the backend's
+          # DATABASE_URL and must equal the password init.sql gave pulse_app.
           printf '%s\n' \
             'POSTGRES_USER=pulse' \
             'POSTGRES_DB=pulse_db' \
-            'POSTGRES_PASSWORD=ci_integration_only' > infrastructure/.env
-          # Guard that invariant: a drift would otherwise surface only as an
+            'POSTGRES_PASSWORD=ci_integration_only' \
+            "POSTGRES_APP_PASSWORD=$APP_PW" > infrastructure/.env
+          # Guard those invariants: a drift would otherwise surface only as an
           # unhealthy backend plus an `up --wait` timeout, which is very hard to
           # diagnose from CI logs.
           [ "$(cat infrastructure/secrets/postgres_password.txt)" = "$(sed -n 's/^POSTGRES_PASSWORD=//p' infrastructure/.env)" ] \
             || { echo "::error::Postgres password drift between infrastructure/.env and infrastructure/secrets/postgres_password.txt"; exit 1; }
+          [ "$(cat infrastructure/secrets/postgres_app_password.txt)" = "$(sed -n 's/^POSTGRES_APP_PASSWORD=//p' infrastructure/.env)" ] \
+            || { echo "::error::pulse_app password drift between infrastructure/.env and infrastructure/secrets/postgres_app_password.txt"; exit 1; }
           # Loopback-only Redis port for the E2E metric injector (see job env).
           printf '%s\n' \
             'services:' \
@@ -180,11 +189,12 @@ jobs:
             '    ports:' \
             '      - "127.0.0.1:6379:6379"' > infrastructure/docker-compose.ci.yml
 
+      # Phase 4: no service mounts the Docker socket except the two
+      # docker-socket-proxy containers (root), so DOCKER_GID is no longer needed.
       - name: Start Docker Compose stack
         run: |
           cd infrastructure
-          DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
-          DOCKER_GID=$DOCKER_GID docker compose up -d --wait
+          docker compose up -d --wait
         timeout-minutes: 8
 
       - name: Wait for backend health
