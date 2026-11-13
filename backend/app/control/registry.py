@@ -35,7 +35,7 @@ class PipelineRegistry:
         """
         query = text("""
             SELECT pipeline_id, display_name, environment, host, port,
-                   socket_path, docker_context, credentials, is_active,
+                   socket_path, docker_context, is_active,
                    cooldown_ttl_override
             FROM pipeline_registry
             WHERE is_active = TRUE

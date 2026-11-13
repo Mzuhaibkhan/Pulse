@@ -11,7 +11,7 @@ All data transfer objects for:
 - REST API request/response schemas
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from enum import IntEnum, Enum
@@ -178,6 +178,13 @@ class ActionEvent(BaseModel):
 # Pipeline Registry
 # ═══════════════════════════════════════════════════════════════════
 
+# Docker's plaintext, unauthenticated Engine API port. Remote pipelines must use
+# the TLS port (2376); pipeline_registry enforces the same rule with a CHECK
+# constraint (Phase 3), this keeps the API from surfacing it as a 500.
+PLAINTEXT_DOCKER_API_PORT = 2375
+DEFAULT_DOCKER_TLS_PORT   = 2376
+
+
 class PipelineConfig(BaseModel):
     """Execution context for a monitored pipeline.
 
@@ -188,10 +195,9 @@ class PipelineConfig(BaseModel):
     display_name:          str
     environment:           str = "production"   # production | staging | development
     host:                  str
-    port:                  int = 2375
-    socket_path:           str = "/var/run/docker.sock"
-    docker_context:        Optional[str]             = None
-    credentials:           Optional[Dict[str, str]]  = None
+    port:                  int = DEFAULT_DOCKER_TLS_PORT
+    socket_path:           Optional[str] = None     # No default — explicit per pipeline (Phase 3)
+    docker_context:        Optional[str] = None
     is_active:             bool = True
     cooldown_ttl_override: Optional[int] = None     # (v2) Per-pipeline cooldown TTL
 
@@ -202,10 +208,22 @@ class PipelineCreateRequest(BaseModel):
     display_name:          str
     environment:           str = "production"
     host:                  str
-    port:                  int = 2375
-    socket_path:           str = "/var/run/docker.sock"
+    port:                  int = DEFAULT_DOCKER_TLS_PORT
+    socket_path:           Optional[str] = None
     docker_context:        Optional[str] = None
     cooldown_ttl_override: Optional[int] = None
+
+    @field_validator("port")
+    @classmethod
+    def _reject_plaintext_docker_port(cls, value: int) -> int:
+        if not 1 <= value <= 65535:
+            raise ValueError("port must be between 1 and 65535")
+        if value == PLAINTEXT_DOCKER_API_PORT:
+            raise ValueError(
+                f"port {PLAINTEXT_DOCKER_API_PORT} is Docker's unauthenticated "
+                f"plaintext API; use the TLS port {DEFAULT_DOCKER_TLS_PORT}"
+            )
+        return value
 
 
 class PipelineListResponse(BaseModel):
