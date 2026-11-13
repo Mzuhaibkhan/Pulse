@@ -17,6 +17,18 @@
 #   it from /run/secrets/redis_password — it is never placed in an env var,
 #   so it does not show up in `docker inspect`. Redis is no longer published
 #   on the host (use docker-compose.dev.yml for loopback-only debug access).
+#
+# Postgres (Phase 3): TimescaleDB is no longer published on the host either
+#   (docker-compose.dev.yml re-binds it to 127.0.0.1). The backend connects as
+#   the least-privilege role `pulse_app`, created by init.sql with the password
+#   from ./secrets/postgres_app_password.txt — NOT as the `pulse` superuser.
+#
+# Docker socket (Phase 4): no Pulse service mounts /var/run/docker.sock any
+#   more. Two tecnativa/docker-socket-proxy instances own the socket and each
+#   expose only the API surface their single client needs, on a dedicated
+#   `internal` network that no other container can reach:
+#     docker-socket-proxy-agent -> pulse-agent   (read-only container listing/stats)
+#     docker-socket-proxy       -> pulse-backend (stop/restart/kill only)
 # ═══════════════════════════════════════════════════════════════════════
 
 services:
@@ -110,19 +122,19 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD_FILE=/run/secrets/redis_password  # Redis AUTH (Phase 2)
       - POLL_INTERVAL_SEC=3                           # Scrape every 3 seconds
-      - DOCKER_SOCKET=/var/run/docker.sock
+      # Phase 4: Docker Engine API via the read-only socket proxy — no socket
+      # mount and no docker group membership.
+      - DOCKER_HOST=tcp://docker-socket-proxy-agent:2375
       - EXCLUDE_CONTAINERS=pulse-agent,pulse-redis    # Don't monitor yourself or Redis
       - LOG_LEVEL=info
       - LOG_FORMAT=json
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro  # Read-only Docker socket
     secrets:
       - redis_password
-    group_add:
-      - "${DOCKER_GID:-999}"
     depends_on:
       redis:
         condition: service_healthy                    # Wait for Redis PONG
+      docker-socket-proxy-agent:
+        condition: service_started
     labels:
       com.pulse.role: infrastructure                  # Self-exclusion label
       com.pulse.component: telemetry-agent
@@ -140,6 +152,90 @@ services:
     restart: unless-stopped
     networks:
       - pulse-net
+      - pulse-dockerapi-agent                         # Only path to the agent's socket proxy
+
+  # ── Docker Socket Proxy: agent (read-only) ──────────────────────────
+  # Phase 4. Owns the host Docker socket on behalf of pulse-agent and only
+  # forwards GET/HEAD requests under /containers (plus /_ping, /version).
+  # POST=0 makes HAProxy reject every write, so container create/exec/start
+  # is impossible through this proxy.
+  docker-socket-proxy-agent:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: pulse-docker-socket-proxy-agent
+    environment:
+      CONTAINERS: 1                                   # GET /containers/json, /containers/{id}/stats
+      POST: 0                                         # Read-only
+      EVENTS: 0                                       # Enabled by default upstream — not needed
+      INFO: 0
+      IMAGES: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      EXEC: 0
+      SWARM: 0
+      SYSTEM: 0
+      AUTH: 0
+      SECRETS: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      GRPC: 0
+      NODES: 0
+      PLUGINS: 0
+      SERVICES: 0
+      SESSION: 0
+      TASKS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      com.pulse.role: infrastructure
+      com.pulse.component: docker-socket-proxy-agent
+    restart: unless-stopped
+    networks:
+      - pulse-dockerapi-agent
+
+  # ── Docker Socket Proxy: backend (restart/stop only) ────────────────
+  # Phase 4. Owns the host Docker socket on behalf of pulse-backend's
+  # remediation executor. CONTAINERS=0 + ALLOW_RESTARTS=1 means the ONLY
+  # container endpoints reachable are POST /containers/{id}/(stop|restart|kill)
+  # — container create (= host root) and inspect are refused. POST=1 is
+  # required because the upstream HAProxy config denies every non-GET request
+  # before ALLOW_RESTARTS is evaluated.
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: pulse-docker-socket-proxy
+    environment:
+      CONTAINERS: 0
+      ALLOW_RESTARTS: 1                               # docker restart / docker stop
+      POST: 1
+      EVENTS: 0                                       # Enabled by default upstream — not needed
+      INFO: 0
+      IMAGES: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      EXEC: 0
+      SWARM: 0
+      SYSTEM: 0
+      AUTH: 0
+      SECRETS: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      GRPC: 0
+      NODES: 0
+      PLUGINS: 0
+      SERVICES: 0
+      SESSION: 0
+      TASKS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      com.pulse.role: infrastructure
+      com.pulse.component: docker-socket-proxy
+    restart: unless-stopped
+    networks:
+      - pulse-dockerapi-backend
 
   # ── TimescaleDB (PostgreSQL + Time-Series Extension) ─────────────
   # Serves as both the time-series metrics store (hypertables) and
@@ -155,11 +251,14 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-pulse_db}           # Interpolated from infrastructure/.env
     secrets:
       - postgres_password                             # Mounted at /run/secrets/postgres_password
-    ports:
-      - "5432:5432"
+      - postgres_app_password                         # Read by init.sql to create the pulse_app role (Phase 3)
+    # No `ports:` — Postgres is reachable only on the Docker network (Phase 3).
+    # docker-compose.dev.yml publishes it on 127.0.0.1 for local tooling.
     volumes:
       - timescaledb_data:/var/lib/postgresql/data
-      - ./config/init.sql:/docker-entrypoint-initdb.d/init.sql
+      # Init scripts run once, on an empty data volume, in lexical order.
+      # The dev override adds 02-init_dev.sql (seed data) after this one.
+      - ./config/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pulse -d pulse_db"]
       interval: 5s
@@ -186,10 +285,14 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD_FILE=/run/secrets/redis_password  # Redis AUTH (Phase 2)
       # Credentials are interpolated from infrastructure/.env at compose
-      # runtime — no literal password is stored in this file. POSTGRES_PASSWORD
-      # must match the content of ./secrets/postgres_password.txt.
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-pulse_db}
-      - DATABASE_URL_SYNC=postgresql://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-pulse_db}
+      # runtime — no literal password is stored in this file. Phase 3: the
+      # backend logs in as the least-privilege `pulse_app` role, and
+      # POSTGRES_APP_PASSWORD must match ./secrets/postgres_app_password.txt.
+      - DATABASE_URL=postgresql+asyncpg://pulse_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set in infrastructure/.env}@timescaledb:5432/${POSTGRES_DB:-pulse_db}
+      - DATABASE_URL_SYNC=postgresql://pulse_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set in infrastructure/.env}@timescaledb:5432/${POSTGRES_DB:-pulse_db}
+      # Phase 4: remediation commands (`docker -H ... restart`) go through the
+      # restart-only socket proxy instead of a writable host socket mount.
+      - DOCKER_HOST=tcp://docker-socket-proxy:2375
       - MODEL_PATH=app/ml/models/devops_rf_model.pkl
       - COOLDOWN_TTL_SECONDS=300
       - PREDICTION_CONFIDENCE_THRESHOLD=0.7
@@ -202,8 +305,6 @@ services:
       - DATA_RETENTION_DAYS=30
     ports:
       - "8000:8000"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock      # Write access for remediation commands
     secrets:
       - redis_password
     depends_on:
@@ -211,6 +312,8 @@ services:
         condition: service_healthy
       timescaledb:
         condition: service_healthy
+      docker-socket-proxy:
+        condition: service_started
     labels:
       com.pulse.role: infrastructure
       com.pulse.component: control-engine
@@ -223,6 +326,7 @@ services:
     restart: unless-stopped
     networks:
       - pulse-net
+      - pulse-dockerapi-backend                       # Only path to the backend's socket proxy
 
   # ── Pulse Dashboard (Next.js Management Console) ─────────────────────
   # Layer 4: React/Next.js frontend that connects to pulse-backend via
@@ -263,6 +367,15 @@ networks:
     ipam:
       config:
         - subnet: 172.28.0.0/16                       # Explicit subnet for predictable addressing
+  # Phase 4: one isolated network per socket proxy. `internal: true` removes
+  # the default route, and each network contains exactly one proxy and its
+  # one client, so no workload container can reach the Docker API.
+  pulse-dockerapi-agent:
+    driver: bridge
+    internal: true
+  pulse-dockerapi-backend:
+    driver: bridge
+    internal: true
 
 # ── Volume Definitions ────────────────────────────────────────────
 volumes:
@@ -276,10 +389,13 @@ volumes:
 # gitignored — create them locally (see ./secrets/README.md). Each must be a
 # single line with NO trailing newline.
 #
-#   postgres_password -> timescaledb                          (Phase 1)
-#   redis_password    -> redis, pulse-agent, pulse-backend    (Phase 2)
+#   postgres_password     -> timescaledb                          (Phase 1)
+#   redis_password        -> redis, pulse-agent, pulse-backend    (Phase 2)
+#   postgres_app_password -> timescaledb (init.sql: pulse_app)    (Phase 3)
 secrets:
   postgres_password:
     file: ./secrets/postgres_password.txt
+  postgres_app_password:
+    file: ./secrets/postgres_app_password.txt
   redis_password:
     file: ./secrets/redis_password.txt
