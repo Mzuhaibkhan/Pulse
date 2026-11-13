@@ -1,14 +1,42 @@
 -- ============================================================
 -- Pulse Database Schema — PostgreSQL + TimescaleDB (v2)
 -- Runs automatically on first container start via
--- /docker-entrypoint-initdb.d/init.sql
+-- /docker-entrypoint-initdb.d/01-init.sql
 --
 -- Phase 2 upgrades (Project Afterburner):
 --   2.2 — Native columnar compression on raw_metrics +
 --          processed_features (10–20x disk reduction)
 --   2.4 — Continuous aggregate metrics_1m for downsampled
 --          dashboard historical queries (20x fewer rows)
+--
+-- Security hardening Phase 3 (Postgres):
+--   - The backend connects as the least-privilege role pulse_app
+--     (created at the bottom of this file), NOT as the superuser.
+--     Its password is read from the Docker secret
+--     /run/secrets/postgres_app_password via a psql backtick \set.
+--   - pipeline_registry: plaintext Docker API port 2375 is rejected,
+--     socket_path has no default, and the unused plaintext
+--     `credentials` column is gone.
+--   - The dev-local seed row lives in init_dev.sql, which only
+--     docker-compose.dev.yml mounts.
+--
+-- This file runs ONCE, on an empty data volume. Schema changes here
+-- only take effect after `docker compose down -v` (drops all data).
 -- ============================================================
+
+-- ────────────────────────────────────────────────────────────
+-- Phase 3 — Fail fast if the pulse_app password is not provisioned.
+-- Checked BEFORE any object is created, so a bad secret aborts init
+-- before a half-built schema exists. psql backticks strip one trailing
+-- newline, matching the other secret readers.
+-- ────────────────────────────────────────────────────────────
+\set app_password `cat /run/secrets/postgres_app_password 2>/dev/null`
+SELECT (:'app_password' IN ('', '__SET_ME__')) AS app_password_invalid \gset
+\if :app_password_invalid
+    \echo 'FATAL: /run/secrets/postgres_app_password is missing, unreadable, empty or still __SET_ME__.'
+    \echo 'Fix infrastructure/secrets/postgres_app_password.txt, then re-initialise: docker compose down -v'
+    DO $$ BEGIN RAISE EXCEPTION 'pulse_app password secret is not provisioned'; END $$;
+\endif
 
 -- Enable TimescaleDB extension
 CREATE EXTENSION IF NOT EXISTS timescaledb;
@@ -178,27 +206,33 @@ CREATE INDEX IF NOT EXISTS idx_action_log_result
 -- Maps pipeline_id → execution context for remediation routing.
 -- Very low volume — only changed by admin API calls.
 -- ────────────────────────────────────────────────────────────
+-- Phase 3 hardening:
+--   port         Defaults to 2376 (Docker's TLS port). 2375 — the
+--                unauthenticated plaintext Docker API — is rejected.
+--   socket_path  No default: every pipeline must state it explicitly.
+--   credentials  Dropped. It was a never-written plaintext JSONB
+--                "reserved" column; if remote credentials are ever
+--                needed, they belong in a secret store, not this table.
+-- ────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS pipeline_registry (
     pipeline_id           TEXT        PRIMARY KEY,
     display_name          TEXT        NOT NULL,
     environment           TEXT        NOT NULL DEFAULT 'production',
     host                  TEXT        NOT NULL,
-    port                  INTEGER     DEFAULT 2375,
-    socket_path           TEXT        DEFAULT '/var/run/docker.sock',
+    port                  INTEGER     DEFAULT 2376
+        CONSTRAINT pipeline_registry_no_plaintext_docker_api
+        CHECK (port IS NULL OR port <> 2375),
+    socket_path           TEXT,
     docker_context        TEXT,
-    credentials           JSONB,                       -- reserved for encrypted credential storage
     is_active             BOOLEAN     DEFAULT TRUE,
     cooldown_ttl_override INTEGER,                     -- (v2) Per-pipeline cooldown TTL override
     created_at            TIMESTAMPTZ DEFAULT NOW(),
     updated_at            TIMESTAMPTZ DEFAULT NOW()
 );
 
--- ────────────────────────────────────────────────────────────
--- Default development pipeline
--- ────────────────────────────────────────────────────────────
-INSERT INTO pipeline_registry (pipeline_id, display_name, environment, host, socket_path)
-VALUES ('dev-local', 'Local Development', 'development', 'localhost', '/var/run/docker.sock')
-ON CONFLICT (pipeline_id) DO NOTHING;
+-- The dev-local seed row moved to init_dev.sql (Phase 3), mounted only
+-- by docker-compose.dev.yml. Other stacks register pipelines through
+-- POST /api/pipelines.
 
 -- ────────────────────────────────────────────────────────────
 -- DATA RETENTION POLICIES
@@ -292,3 +326,45 @@ SELECT add_continuous_aggregate_policy(
     schedule_interval => INTERVAL '1 hour',
     if_not_exists     => TRUE
 );
+
+-- ────────────────────────────────────────────────────────────
+-- Phase 3 — Least-privilege application role: pulse_app
+--
+-- The backend connects as pulse_app instead of the POSTGRES_USER
+-- superuser. It can read and append telemetry, append to the audit
+-- trail and maintain the pipeline registry — nothing else: no DDL,
+-- no DELETE/TRUNCATE, no UPDATE outside pipeline_registry, no
+-- retention/compression policy changes.
+--
+--   raw_metrics, processed_features   SELECT, INSERT   (timescale.py)
+--   action_log                        SELECT, INSERT   (audit.py, RETURNING id)
+--   pipeline_registry                 SELECT, INSERT, UPDATE
+--                                     (registry.py upsert + soft delete)
+--   metrics_1m, metrics_1h            SELECT           (dashboard rollups)
+--   *_id_seq                          USAGE            (BIGSERIAL nextval)
+--
+-- TimescaleDB propagates hypertable / continuous-aggregate grants to
+-- their chunks and materialisation tables.
+--
+-- TLS: the plan's `ALTER ROLE pulse_app SET sslmode = 'require'` is
+-- not used — sslmode is a libpq client option, not a server setting,
+-- and that statement would abort init. Server-side TLS enforcement is
+-- a `hostssl` rule in pg_hba.conf, added with Postgres TLS (Phase 6).
+-- ────────────────────────────────────────────────────────────
+CREATE ROLE pulse_app LOGIN PASSWORD :'app_password'
+    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+\unset app_password
+
+-- Only pulse_app (and superusers) may connect; no TEMP tables for PUBLIC.
+REVOKE ALL ON DATABASE :"DBNAME" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"DBNAME" TO pulse_app;
+
+-- PG15+ already withholds CREATE on public; stated explicitly anyway.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO pulse_app;
+
+GRANT SELECT, INSERT         ON raw_metrics, processed_features, action_log TO pulse_app;
+GRANT SELECT, INSERT, UPDATE ON pipeline_registry                         TO pulse_app;
+GRANT SELECT                 ON metrics_1m, metrics_1h                     TO pulse_app;
+GRANT USAGE ON SEQUENCE raw_metrics_id_seq, processed_features_id_seq, action_log_id_seq
+    TO pulse_app;
