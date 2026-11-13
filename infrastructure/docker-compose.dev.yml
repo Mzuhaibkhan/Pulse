@@ -40,14 +40,23 @@ services:
     networks:
       - pulse-net
 
+  # ── TimescaleDB Development Overrides (Phase 3) ─────────────────────────
+  timescaledb:
+    ports:
+      - "127.0.0.1:5432:5432"                         # Loopback only — base compose publishes nothing.
+    volumes:
+      # Runs after 01-init.sql on a fresh volume; seeds the `dev-local`
+      # pipeline. Never mounted by the base (CI/prod) compose file.
+      - ./config/init_dev.sql:/docker-entrypoint-initdb.d/02-init_dev.sql:ro
+
   # ── Agent Development Overrides ─────────────────────────────────────
+  # Phase 4: no volumes here — the agent reaches Docker through
+  # docker-socket-proxy-agent (DOCKER_HOST, set in the base file), and the
+  # source bind mount was dropped (C++ needs a rebuild anyway).
   pulse-agent:
     environment:
       - LOG_LEVEL=debug                               # Verbose logging for development
       - LOG_FORMAT=text                               # Human-readable logs instead of JSON
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ../agents/src:/build/src:ro                   # Mount source for reference (not hot-reload — C++ needs recompile)
     deploy:
       resources:
         limits:
