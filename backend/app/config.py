@@ -18,6 +18,15 @@ Security note (Phase 2 — Redis Hardening):
   Redis requires AUTH in the Docker stack. The password is read from
   REDIS_PASSWORD_FILE (a Docker secret) or, for local development, from
   REDIS_PASSWORD. Every Redis client passes `settings.redis_password`.
+
+Security note (Phase 3 — Postgres Hardening):
+  In the Docker stack DATABASE_URL authenticates as the least-privilege
+  `pulse_app` role (SELECT/INSERT on telemetry + audit tables, UPDATE on the
+  pipeline registry), not as the `pulse` superuser.
+
+Security note (Phase 4 — Docker Socket Exposure):
+  The backend no longer mounts /var/run/docker.sock. DOCKER_HOST points the
+  remediation executor at a socket proxy that only allows stop/restart/kill.
 """
 
 from pathlib import Path
@@ -77,6 +86,11 @@ class Settings(BaseSettings):
     cooldown_ttl_seconds: int = 300
     # Seconds after a remediation before the same (pipeline, container)
     # pair can be acted on again. Prevents catastrophic restart loops.
+    docker_host: Optional[str] = None
+    # Docker Engine endpoint for pipelines on THIS host (registry host
+    # localhost/127.0.0.1), e.g. tcp://docker-socket-proxy:2375 in the Docker
+    # stack. Takes precedence over the pipeline's socket_path. Read from the
+    # standard DOCKER_HOST variable, which the docker CLI also honours.
 
     # ── Server ──
     host: str = "0.0.0.0"

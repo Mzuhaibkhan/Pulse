@@ -9,6 +9,9 @@ SECURITY:
   - Validates container IDs against Docker's hex format.
   - Validates pipeline IDs against an allow-list of safe characters.
   - 30-second timeout on all commands to prevent hangs.
+  - Local pipelines reach Docker through settings.docker_host (the
+    restart-only socket proxy in the Docker stack, Phase 4) rather than a
+    host socket mount.
 
 Supported actions:
   - RESTART:    docker restart <container_id>
@@ -21,12 +24,14 @@ import re
 import logging
 from typing import Tuple
 from app.api.schemas import ActionType, PipelineConfig
+from app.config import settings
 
 logger = logging.getLogger("pulse.control.executor")
 
 # Validation patterns
 CONTAINER_ID_PATTERN = re.compile(r"^[a-f0-9]{12,64}$")
 PIPELINE_ID_PATTERN  = re.compile(r"^[a-zA-Z0-9._-]+$")
+LOCAL_HOSTS          = ("localhost", "127.0.0.1")
 
 
 class ActionExecutor:
@@ -61,6 +66,12 @@ class ActionExecutor:
 
         Using list-based args with shell=False prevents shell injection.
 
+        Docker endpoint selection:
+          - Local pipeline (host localhost/127.0.0.1):
+              settings.docker_host if set (socket proxy), else the pipeline's
+              socket_path, else no -H flag (CLI default / DOCKER_HOST).
+          - Remote pipeline: tcp://<host>:<port>.
+
         Args:
             action_type:  The remediation action to execute.
             container_id: The target container's Docker ID.
@@ -70,8 +81,13 @@ class ActionExecutor:
             List of command arguments for subprocess.run().
         """
         # Determine Docker host flag
-        if config.socket_path and config.host in ("localhost", "127.0.0.1"):
-            host_flag = ["-H", f"unix://{config.socket_path}"]
+        if config.host in LOCAL_HOSTS:
+            if settings.docker_host:
+                host_flag = ["-H", settings.docker_host]
+            elif config.socket_path:
+                host_flag = ["-H", f"unix://{config.socket_path}"]
+            else:
+                host_flag = []
         else:
             host_flag = ["-H", f"tcp://{config.host}:{config.port}"]
 
