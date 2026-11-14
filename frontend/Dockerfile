@@ -28,10 +28,13 @@ COPY --from=deps /app/node_modules ./node_modules
 # Copy all source files
 COPY . .
 
-# Build-time environment variables (embedded into the JS bundle by Next.js)
-# These are the Docker-network addresses — NOT localhost
-ENV NEXT_PUBLIC_WS_URL=ws://pulse-backend:8000/ws
-ENV NEXT_PUBLIC_API_URL=http://pulse-backend:8000/api
+# Phase 6: NEXT_PUBLIC_WS_URL / NEXT_PUBLIC_API_URL are intentionally NOT set
+# here. They are inlined into the client bundle at build time; leaving them
+# unset makes src/lib/constants.ts fall back to same-origin URLs (/api and a
+# ws:// URL derived from window.location), so the browser reaches the backend
+# through the Caddy edge on whatever host serves the dashboard. Setting them
+# to the Docker-network addresses (ws://pulse-backend:8000/ws) would NOT work
+# anyway — the browser cannot resolve Docker-internal DNS names.
 
 # next.config.ts has output: 'standalone' which creates .next/standalone:
 # a self-contained server bundle that doesn't need the full node_modules
