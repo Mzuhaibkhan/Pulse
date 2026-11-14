@@ -161,11 +161,14 @@ services:
       dockerfile: Dockerfile
     container_name: pulse-test-api
     # No `ports:` — workloads are isolated on pulse-workload (Phase 6).
-    # Stress it from inside the tier, e.g.
-    #   docker compose exec test-api python -c "..."
+    # Phase 7: /compute, /leak, /leak/reset and /io require the header
+    # `X-Pulse-Demo-Token: $TEST_API_TOKEN` and are rate limited; /health and
+    # /status stay open. The app refuses to boot if the token is unset or
+    # still __SET_ME__.
     environment:
-      - FLASK_ENV=development                         # Removed in Phase 7 (workload app hardening)
       - PYTHONUNBUFFERED=1                            # Force immediate log output
+      - TEST_API_TOKEN=${TEST_API_TOKEN:?TEST_API_TOKEN must be set in infrastructure/.env}
+      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-}        # Optional — app falls back to a dev-only key
     # ── Phase 5 hardening ──
     # The image itself creates uid/gid 10001 and switches to it (USER app), so
     # no `user:` override is needed here. /io writes through tempfile, which
