@@ -95,13 +95,39 @@ export const CHART_COLORS = {
   network_tx: '#a855f7',   // Electric purple outbound
 } as const;
 
-// ── WebSocket Configuration ──────────────────────────────────────────────────
+// ── Backend URLs (Phase 6: same-origin behind the Caddy edge) ────────────────
+//
+// In the Docker stack the dashboard is served by Caddy on :80, which routes
+// /api and /ws to the backend. The browser therefore talks to its OWN origin
+// and needs no hardcoded host. These values run in the browser (NEXT_PUBLIC_*
+// is inlined at build time), so `window` is available wherever they are used;
+// the localhost fallbacks cover SSR/prerender, where no socket is ever opened.
+//
+// Local dev (`npm run dev`, backend on :8000, no Caddy) sets both variables
+// explicitly in .env.local to bypass same-origin and hit the backend directly.
 
-export const WS_URL =
-  process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:8000/ws';
+/**
+ * Resolve the WebSocket URL.
+ *
+ * The WebSocket constructor requires an absolute ws://|wss:// URL, so a
+ * relative path cannot be used here the way API_URL does. When no explicit
+ * override is set, derive the URL from the page's own origin — which keeps it
+ * correct on any host and upgrades to wss:// automatically once TLS lands.
+ */
+function resolveWsUrl(): string {
+  const explicit = process.env.NEXT_PUBLIC_WS_URL;
+  if (explicit) return explicit;
+  if (typeof window !== 'undefined') {
+    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${scheme}//${window.location.host}/ws`;
+  }
+  return 'ws://localhost:8000/ws';
+}
 
-export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api';
+export const WS_URL = resolveWsUrl();
+
+/** REST base URL. Same-origin `/api` in production; overridable for local dev. */
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 /** Maximum reconnect delay in ms (30 seconds) */
 export const WS_MAX_RETRY_DELAY_MS = 30_000;
