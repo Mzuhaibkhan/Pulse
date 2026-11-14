@@ -152,7 +152,7 @@ jobs:
       # relative to the repo root (the default working directory); the next
       # step does `cd infrastructure`, which is where compose auto-loads .env
       # and resolves ./secrets/ from.
-      - name: Create Phase 1/2/3 secret material
+      - name: Create Phase 1/2/3/7 secret material
         run: |
           mkdir -p infrastructure/secrets
           # Single line, NO trailing newline — Docker mounts the file verbatim,
@@ -172,11 +172,15 @@ jobs:
           # The .env values must match the secret files byte-for-byte:
           # POSTGRES_APP_PASSWORD is interpolated into the backend's
           # DATABASE_URL and must equal the password init.sql gave pulse_app.
+          # Phase 7: test-api refuses to boot without TEST_API_TOKEN, and
+          # compose aborts if it is unset.
           printf '%s\n' \
             'POSTGRES_USER=pulse' \
             'POSTGRES_DB=pulse_db' \
             'POSTGRES_PASSWORD=ci_integration_only' \
-            "POSTGRES_APP_PASSWORD=$APP_PW" > infrastructure/.env
+            "POSTGRES_APP_PASSWORD=$APP_PW" \
+            "TEST_API_TOKEN=$(openssl rand -hex 32)" \
+            "FLASK_SECRET_KEY=$(openssl rand -hex 32)" > infrastructure/.env
           # Guard those invariants: a drift would otherwise surface only as an
           # unhealthy backend plus an `up --wait` timeout, which is very hard to
           # diagnose from CI logs.
