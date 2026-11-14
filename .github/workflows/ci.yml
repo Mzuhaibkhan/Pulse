@@ -121,12 +121,14 @@ jobs:
     # Only run E2E on main branch pushes and PRs targeting main — skip on feature branches
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     env:
-      # Phase 2 (Redis hardening): the base compose file no longer publishes
-      # Redis on the host, but the E2E tests inject metrics straight into the
-      # stream. A CI-only override (generated below) re-publishes it on
-      # loopback. COMPOSE_FILE makes every `docker compose` call in this job —
-      # including the one inside the pytest docker_stack fixture — use both
-      # files, so a later `up` never recreates Redis without the port.
+      # Phase 2 (Redis hardening) + Phase 6 (network isolation): the base
+      # compose file no longer publishes Redis OR the backend on the host, but
+      # the E2E tests inject metrics straight into the Redis stream and drive
+      # the backend REST/WebSocket API on :8000. A CI-only override (generated
+      # below) re-publishes both on loopback. COMPOSE_FILE makes every
+      # `docker compose` call in this job — including the one inside the pytest
+      # docker_stack fixture — use both files, so a later `up` never recreates
+      # a service without its loopback port.
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
 
     steps:
@@ -182,12 +184,17 @@ jobs:
             || { echo "::error::Postgres password drift between infrastructure/.env and infrastructure/secrets/postgres_password.txt"; exit 1; }
           [ "$(cat infrastructure/secrets/postgres_app_password.txt)" = "$(sed -n 's/^POSTGRES_APP_PASSWORD=//p' infrastructure/.env)" ] \
             || { echo "::error::pulse_app password drift between infrastructure/.env and infrastructure/secrets/postgres_app_password.txt"; exit 1; }
-          # Loopback-only Redis port for the E2E metric injector (see job env).
+          # Loopback-only ports for the E2E tests (see job env): Redis for the
+          # metric injector, and the backend API/WebSocket which Phase 6 moved
+          # behind the Caddy edge and unpublished from the host.
           printf '%s\n' \
             'services:' \
             '  redis:' \
             '    ports:' \
-            '      - "127.0.0.1:6379:6379"' > infrastructure/docker-compose.ci.yml
+            '      - "127.0.0.1:6379:6379"' \
+            '  pulse-backend:' \
+            '    ports:' \
+            '      - "127.0.0.1:8000:8000"' > infrastructure/docker-compose.ci.yml
 
       # Phase 4: no service mounts the Docker socket except the two
       # docker-socket-proxy containers (root), so DOCKER_GID is no longer needed.
