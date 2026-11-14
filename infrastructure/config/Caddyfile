@@ -1,0 +1,33 @@
+# ═══════════════════════════════════════════════════════════════════
+# Pulse edge reverse proxy (Phase 6)
+#
+# The single published entrypoint for the stack. The backend (8000) and
+# dashboard (3000) are no longer exposed on the host; Caddy routes:
+#   /api/*  and  /ws   -> pulse-backend:8000   (REST + WebSocket)
+#   everything else    -> pulse-dashboard:3000 (Next.js UI)
+#
+# reverse_proxy transparently handles the WebSocket Upgrade for /ws.
+#
+# TLS is the plan's Phase 6 stretch goal (follow-up): auto_https is off so
+# this serves plain HTTP on :80. When TLS lands, switch to a real site
+# address + `tls <cert> <key>` (or automatic HTTPS) and update the frontend
+# to wss:// / https://.
+# ═══════════════════════════════════════════════════════════════════
+
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	encode gzip
+
+	@backend path /api/* /ws
+	handle @backend {
+		reverse_proxy pulse-backend:8000
+	}
+
+	handle {
+		reverse_proxy pulse-dashboard:3000
+	}
+}
