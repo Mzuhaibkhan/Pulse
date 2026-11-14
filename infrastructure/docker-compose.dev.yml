@@ -38,7 +38,7 @@ services:
     labels:
       com.pulse.role: infrastructure
     networks:
-      - pulse-net
+      - pulse-data                                    # Phase 6: Redis lives on the data tier now
 
   # ── TimescaleDB Development Overrides (Phase 3) ─────────────────────────
   timescaledb:
@@ -63,6 +63,7 @@ services:
           memory: 128M                                # Relaxed limits for debug builds with sanitizers
           cpus: "1.0"
 
-networks:
-  pulse-net:
-    external: true                                    # Use the network created by the base compose file
+# Phase 6: no top-level `networks:` block here. Every network this override
+# references (pulse-data) is defined in the base docker-compose.yml; redefining
+# it as `external: true` would make Compose look for a pre-existing network
+# instead of the one the base file creates.
