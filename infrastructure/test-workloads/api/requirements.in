@@ -1,0 +1,8 @@
+# Top-level dependencies for the test-api workload (Phase 7).
+# requirements.txt is the hash-locked output generated from this file; edit
+# here, then regenerate it for the image's Python 3.11 / Linux target:
+#   uv pip compile requirements.in --generate-hashes --python-version 3.11 \
+#     --python-platform linux -o requirements.txt
+flask==3.0.3
+gunicorn==23.0.0
+flask-limiter==3.8.0
