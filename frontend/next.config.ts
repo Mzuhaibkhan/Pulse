@@ -5,14 +5,18 @@ const nextConfig: NextConfig = {
   // This bundles the server + node_modules into a self-contained directory
   output: 'standalone',
 
-  // Environment variables exposed to the client (NEXT_PUBLIC_ prefix)
-  env: {
-    NEXT_PUBLIC_WS_URL: process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000/ws',
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api',
-  },
+  // NOTE (Phase 6): NEXT_PUBLIC_WS_URL / NEXT_PUBLIC_API_URL are deliberately
+  // NOT defaulted here. Next.js inlines NEXT_PUBLIC_* at build time, so baking
+  // a localhost:8000 default would ship in the Docker bundle and defeat the
+  // same-origin fallbacks in src/lib/constants.ts (which let the Caddy edge
+  // serve /api and /ws on any host). Set them explicitly only for local dev.
 
-  // Proxy API requests to backend in development
-  // Avoids CORS issues when frontend (port 3000) calls backend (port 8000)
+  // Proxy API requests to the backend during local `npm run dev`, where the
+  // dashboard runs on :3000 and the backend on :8000 with no Caddy in front.
+  // Same-origin /api calls from the browser are forwarded to the backend,
+  // avoiding CORS. In the Docker stack the Caddy edge routes /api directly and
+  // this rewrite is never hit. (WebSocket upgrades are NOT proxied by Next.js
+  // rewrites, so dev sets NEXT_PUBLIC_WS_URL explicitly — see .env.local.)
   async rewrites() {
     return [
       {
