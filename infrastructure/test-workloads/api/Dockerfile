@@ -4,12 +4,16 @@
 # Multi-stage so the runtime image carries only the installed packages, not
 # the pip/build toolchain. Runs as an unprivileged uid 10001 with a health
 # probe, matching the cap_drop/read_only/tmpfs controls in docker-compose.yml.
+#
+# Phase 7: requirements.txt is a hash-locked file generated from
+# requirements.in; --require-hashes makes pip reject any package (including
+# transitive ones) whose artifact hash is not in the lock.
 # ═══════════════════════════════════════════════════════════════════════
 
 FROM python:3.11.10-slim-bookworm AS builder
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN pip install --no-cache-dir --require-hashes --prefix=/install -r requirements.txt
 
 FROM python:3.11.10-slim-bookworm
 # Unprivileged, shell-less runtime user (matches compose cap_drop/read_only).
