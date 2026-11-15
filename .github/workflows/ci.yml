@@ -113,11 +113,74 @@ jobs:
       - name: TypeScript type check
         run: cd frontend && npx tsc --noEmit
 
-  # ── Job 4: E2E Integration Tests ─────────────────────────────────────────────
+  # ── Job 4: Compose Security Lint (Phase 9) ─────────────────────────────────────
+  # Guards against dev-only settings leaking into the base (CI/prod) compose
+  # file, and against the auto-loaded dev override publishing anything beyond
+  # loopback. Pure text checks — no Docker needed.
+  compose-lint:
+    name: Compose Security Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Security lint compose
+        run: |
+          base=infrastructure/docker-compose.yml
+          override=infrastructure/docker-compose.override.yml
+          fail=0
+          # Strip YAML comments first, so explanatory comments such as
+          # "(was :latest-pg16)" do not trip the checks.
+          strip() { sed -E 's/(^|[[:space:]])#.*$//' "$1"; }
+
+          # 1. Dev-only patterns must never appear in the base file. `:latest`
+          #    also catches floating variants such as `:latest-pg16`.
+          if strip "$base" | grep -nE 'FLASK_ENV=development|FLASK_DEBUG|LOG_LEVEL=debug|:latest|privileged:[[:space:]]*true|network_mode:[[:space:]]*"?host'; then
+            echo "::error file=$base::dev-only or unsafe setting in the base compose file"
+            fail=1
+          fi
+
+          # 2. Every image in the base file must carry an explicit tag.
+          if strip "$base" | grep -nE '^[[:space:]]*image:[[:space:]]*[^:[:space:]]+[[:space:]]*$'; then
+            echo "::error file=$base::untagged image in the base compose file"
+            fail=1
+          fi
+
+          # 3. Caddy's "80:80" is the only port the base file may publish.
+          if strip "$base" | grep -nE '^[[:space:]]*-[[:space:]]*"?([0-9.]+:)?[0-9]+:[0-9]+' | grep -vE -- '-[[:space:]]*"80:80"'; then
+            echo "::error file=$base::unexpected host-published port in the base compose file"
+            fail=1
+          fi
+
+          # 4. The dev override is auto-loaded by a plain `docker compose up`:
+          #    it must not carry the obsolete `version:` key, and every port
+          #    it publishes must be bound to 127.0.0.1.
+          if strip "$override" | grep -nE '^version:'; then
+            echo "::error file=$override::remove the obsolete top-level version: key"
+            fail=1
+          fi
+          if strip "$override" | grep -nE '^[[:space:]]*-[[:space:]]*"?([0-9.]+:)?[0-9]+:[0-9]+' | grep -vE -- '-[[:space:]]*"?127\.0\.0\.1:'; then
+            echo "::error file=$override::dev override publishes a port that is not bound to 127.0.0.1"
+            fail=1
+          fi
+          if strip "$override" | grep -nE '^[[:space:]]*(published|host_ip):'; then
+            echo "::error file=$override::long-form port syntax is not checked by this lint — use \"127.0.0.1:host:container\""
+            fail=1
+          fi
+
+          # 5. The pre-Phase 9 file name must not come back: it is not
+          #    auto-loaded, so it would silently stop applying.
+          if [ -e infrastructure/docker-compose.dev.yml ]; then
+            echo "::error::infrastructure/docker-compose.dev.yml was renamed to docker-compose.override.yml"
+            fail=1
+          fi
+
+          exit "$fail"
+
+  # ── Job 5: E2E Integration Tests ─────────────────────────────────────────────
   integration:
     name: E2E Integration Tests
     runs-on: ubuntu-latest
-    needs: [backend-test, frontend-lint]
+    needs: [backend-test, frontend-lint, compose-lint]
     # Only run E2E on main branch pushes and PRs targeting main — skip on feature branches
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     env:
@@ -129,6 +192,9 @@ jobs:
       # `docker compose` call in this job — including the one inside the pytest
       # docker_stack fixture — use both files, so a later `up` never recreates
       # a service without its loopback port.
+      # Phase 9: setting COMPOSE_FILE also stops Compose from auto-loading the
+      # developer's docker-compose.override.yml, so CI runs the base file plus
+      # this CI override only — never the dev settings.
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
 
     steps:
@@ -191,14 +257,25 @@ jobs:
           # Loopback-only ports for the E2E tests (see job env): Redis for the
           # metric injector, and the backend API/WebSocket which Phase 6 moved
           # behind the Caddy edge and unpublished from the host.
+          # Phase 9 fix: Docker does not publish ports of a container attached
+          # ONLY to `internal: true` networks (moby/moby#36174), and Redis sits
+          # on the internal pulse-data tier alone — so it also joins a CI-only
+          # non-internal network that carries the mapping. The backend is
+          # already on the non-internal pulse-edge tier.
           printf '%s\n' \
             'services:' \
             '  redis:' \
             '    ports:' \
             '      - "127.0.0.1:6379:6379"' \
+            '    networks:' \
+            '      - pulse-data' \
+            '      - pulse-ci-host' \
             '  pulse-backend:' \
             '    ports:' \
-            '      - "127.0.0.1:8000:8000"' > infrastructure/docker-compose.ci.yml
+            '      - "127.0.0.1:8000:8000"' \
+            'networks:' \
+            '  pulse-ci-host:' \
+            '    driver: bridge' > infrastructure/docker-compose.ci.yml
 
       # Phase 4: no service mounts the Docker socket except the two
       # docker-socket-proxy containers (root), so DOCKER_GID is no longer needed.
