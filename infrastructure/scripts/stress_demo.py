@@ -19,13 +19,16 @@ Authentication (Phase 7/8):
     test-api. It is deliberately not a CLI flag (argv is visible to every
     local user via the process list).
 
-Reachability (Phase 6):
-    test-api is no longer published on the host — it lives on the internal
-    pulse-workload network. Point --host/--port at wherever it is reachable
-    from where this script runs (e.g. the container IP on a Linux host).
+Reachability (Phase 6/9):
+    The base compose file does not publish test-api — it lives on the
+    internal pulse-workload network. The dev override
+    (docker-compose.override.yml, auto-loaded by a plain `docker compose up`)
+    re-publishes it on 127.0.0.1:5000, so the defaults work in dev. Against a
+    prod-style stack (`docker compose -f docker-compose.yml`), point
+    --host/--port at wherever test-api is reachable from where this runs.
 
-Usage (with Docker stack running):
-    python scripts/stress_demo.py --host <test-api address>
+Usage (dev stack running):
+    python scripts/stress_demo.py
 
 Usage (custom target):
     python scripts/stress_demo.py --host 172.20.0.5 --port 5000
@@ -201,11 +204,11 @@ def run_demo(base_url: str, backend_url: str, token: str, skip_register: bool) -
     s = make_session(token)
     r = call(s, "GET", f"{base_url}/health")
     if r is None or r.status_code != 200:
-        log("test-api is not reachable. Start the Docker stack first:", RED)
+        log("test-api is not reachable. Start the dev stack first:", RED)
         log("  cd infrastructure && docker compose up -d", RED)
-        log("Since Phase 6 test-api is NOT published on the host (internal", RED)
-        log("pulse-workload network) — pass --host/--port for an address that", RED)
-        log("reaches it from here.", RED)
+        log("Only the dev override publishes test-api (127.0.0.1:5000). With", RED)
+        log("`-f docker-compose.yml` it stays on the internal pulse-workload", RED)
+        log("network — pass --host/--port for an address that reaches it.", RED)
         sys.exit(1)
     log("  ✔  test-api is healthy", GREEN)
 
