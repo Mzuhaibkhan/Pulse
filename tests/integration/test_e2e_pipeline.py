@@ -4,6 +4,9 @@ Pulse — End-to-End Integration Tests (Phase 5.1)
 Validates the complete data pipeline from Redis ingestion through to
 WebSocket delivery and the audit log. Requires the full Docker stack
 to be running (docker compose up -d from the infrastructure directory).
+Locally that auto-loads docker-compose.override.yml (the dev override),
+which publishes Redis (6379) and the backend (8000) on 127.0.0.1 — the
+defaults below. CI uses its own override via COMPOSE_FILE instead.
 
 Run:
     # From project root — starts stack automatically:
@@ -23,7 +26,8 @@ Environment variables:
     PULSE_REDIS_PASSWORD: Redis AUTH password (default: contents of
                       infrastructure/secrets/redis_password.txt, if present).
                       Redis is not host-published by the base compose file;
-                      the stack must expose it on loopback (dev/CI override).
+                      the stack must expose it on loopback (dev override,
+                      auto-loaded locally, or the CI override).
     PULSE_KEEP_STACK: If set to "1", do not tear down docker compose after tests.
 """
 
