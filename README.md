@@ -66,40 +66,53 @@ git clone https://github.com/Mzuhaibkhan/Pulse.git
 cd Pulse
 ```
 
-### 2. Start the full stack
+### 2. Create the local secrets
+
+The stack refuses to start without them. Copy `infrastructure/.env.example`
+to `infrastructure/.env`, replace every `__SET_ME__`, and create the three
+secret files under `infrastructure/secrets/` — the full walkthrough is in
+[`infrastructure/README.md`](infrastructure/README.md#secrets-setup).
+
+### 3. Start the full stack
 
 ```bash
 cd infrastructure
-docker compose up -d
+docker compose up -d                          # dev: auto-loads docker-compose.override.yml
+# docker compose -f docker-compose.yml up -d  # prod: base file only, no dev override
 ```
 
-This starts 7 services in dependency order:
+In dev this starts the services below in dependency order. Only Caddy's `:80`
+is published by the base file; the `127.0.0.1` bindings come from the dev
+override and are absent in prod (see
+[`infrastructure/README.md`](infrastructure/README.md)).
 
-| Service | Port | Description |
-|---------|------|-------------|
-| `redis` | 6379 | Message broker (Redis Pub/Sub) |
-| `timescaledb` | 5432 | Time-series + audit database |
+| Service | Host port (dev) | Description |
+|---------|-----------------|-------------|
+| `caddy` | 80 | Edge proxy — dashboard at `/`, API at `/api`, WebSocket at `/ws` |
+| `redis` | 127.0.0.1:6379 | Message broker (Redis Pub/Sub) |
+| `timescaledb` | 127.0.0.1:5432 | Time-series + audit database |
 | `pulse-agent` | — | C++ telemetry agent (monitors other containers) |
-| `test-web` | 8080 | Nginx workload (generates steady-state metrics) |
-| `test-api` | 5000 | Flask stress workload (CPU / memory / disk endpoints) |
-| `pulse-backend` | 8000 | FastAPI control engine + WebSocket server |
-| `pulse-dashboard` | 3000 | Next.js management console |
+| `test-web` | — | Nginx workload (generates steady-state metrics) |
+| `test-api` | 127.0.0.1:5000 | Flask stress workload (CPU / memory / disk endpoints) |
+| `pulse-backend` | 127.0.0.1:8000 | FastAPI control engine + WebSocket server |
+| `pulse-dashboard` | — | Next.js management console (served through Caddy) |
+| `redis-commander` | 127.0.0.1:8081 | Redis debug UI (dev only, basic auth) |
 
-### 3. Open the dashboard
+### 4. Open the dashboard
 
 ```
-http://localhost:3000
+http://localhost/
 ```
 
 You should see the **Fleet Overview** cards populate within ~10 seconds as the agent starts streaming metrics.
 
-### 4. Verify the backend
+### 5. Verify the backend
 
 ```bash
-curl http://localhost:8000/api/health
+curl http://localhost/api/health
 # → {"status":"healthy","components":{...},"version":"1.0.0"}
 
-curl http://localhost:8000/api/pipelines
+curl http://localhost/api/pipelines
 # → [{"pipeline_id":"dev-local","display_name":"dev-local",...}]
 ```
 
@@ -119,7 +132,7 @@ pip install requests
 
 ```bash
 cd infrastructure
-python scripts/stress_demo.py
+python scripts/stress_demo.py   # reads TEST_API_TOKEN from infrastructure/.env
 ```
 
 **What you'll see in the terminal:**
@@ -130,8 +143,8 @@ python scripts/stress_demo.py
 ══════════════════════════════════════════════════════════════
 
   Target workload : http://localhost:5000
-  Backend API     : http://localhost:8000
-  Dashboard       : http://localhost:3000
+  Backend API     : http://localhost:80
+  Dashboard       : http://localhost:80/
 
   Watch the dashboard — container health will progress:
   ● HEALTHY → ● TRANSIENT_SPIKE → ● IMPENDING_CRASH
@@ -187,7 +200,7 @@ python -m venv .venv
 
 pip install -r requirements.txt
 
-# Start Redis and TimescaleDB first
+# Start Redis and TimescaleDB first (the dev override publishes them on 127.0.0.1)
 cd ../infrastructure && docker compose up -d redis timescaledb
 
 # Run the backend in development mode
@@ -350,11 +363,13 @@ Pulse/
 │   └── Dockerfile
 │
 ├── infrastructure/            # Docker orchestration
-│   ├── docker-compose.yml     # Full 7-service production stack
-│   ├── docker-compose.dev.yml # Lightweight dev stack
+│   ├── docker-compose.yml     # Base stack (what prod runs, with -f)
+│   ├── docker-compose.override.yml # Dev override (auto-loaded locally)
+│   ├── README.md              # Dev vs prod usage + secrets setup
 │   ├── config/
 │   │   ├── redis.conf
-│   │   └── init.sql           # TimescaleDB hypertable setup
+│   │   ├── init.sql           # TimescaleDB hypertable setup
+│   │   └── init_dev.sql       # Dev-only seed (mounted by the override)
 │   ├── scripts/
 │   │   └── stress_demo.py     # IMPENDING_CRASH demo script
 │   └── test-workloads/
