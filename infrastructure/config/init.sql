@@ -17,8 +17,8 @@
 --   - pipeline_registry: plaintext Docker API port 2375 is rejected,
 --     socket_path has no default, and the unused plaintext
 --     `credentials` column is gone.
---   - The dev-local seed row lives in init_dev.sql, which only
---     docker-compose.dev.yml mounts.
+--   - The dev-local seed row lives in init_dev.sql, which only the
+--     dev override (docker-compose.override.yml) mounts.
 --
 -- This file runs ONCE, on an empty data volume. Schema changes here
 -- only take effect after `docker compose down -v` (drops all data).
@@ -231,7 +231,7 @@ CREATE TABLE IF NOT EXISTS pipeline_registry (
 );
 
 -- The dev-local seed row moved to init_dev.sql (Phase 3), mounted only
--- by docker-compose.dev.yml. Other stacks register pipelines through
+-- by docker-compose.override.yml. Other stacks register pipelines through
 -- POST /api/pipelines.
 
 -- ────────────────────────────────────────────────────────────
