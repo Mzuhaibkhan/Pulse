@@ -1,6 +1,6 @@
 -- ============================================================
 -- Pulse — Development-only seed data
--- Mounted ONLY by docker-compose.dev.yml as
+-- Mounted ONLY by docker-compose.override.yml (the dev override) as
 -- /docker-entrypoint-initdb.d/02-init_dev.sql, so it runs after
 -- 01-init.sql (schema + pulse_app role) on a fresh data volume.
 --
@@ -10,8 +10,9 @@
 -- POST /api/pipelines.
 --
 -- Like init.sql, this runs once per volume: if the volume was first
--- created without the dev override, run `docker compose down -v` (or
--- POST the pipeline) to get the dev-local row.
+-- created without the dev override (e.g. with `-f docker-compose.yml`),
+-- run `docker compose down -v` (or POST the pipeline) to get the
+-- dev-local row.
 -- ============================================================
 
 -- Local development pipeline. socket_path is explicit because the
