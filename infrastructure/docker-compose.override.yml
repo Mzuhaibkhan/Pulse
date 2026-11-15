@@ -1,0 +1,121 @@
+# ═══════════════════════════════════════════════════════════════════════
+# Pulse — Development Overrides
+#
+# Phase 9: this file is named docker-compose.override.yml, so Compose
+# AUTO-LOADS it on top of docker-compose.yml whenever you run a plain
+#     docker compose up -d
+# from infrastructure/. That makes the developer workflow the zero-flag
+# default — and makes it easy to pick up by accident. Production and CI must
+# therefore name the base file explicitly, which disables the auto-load:
+#     docker compose -f docker-compose.yml up -d          # prod / CI
+# (CI sets COMPOSE_FILE, which has the same effect.) See infrastructure/README.md.
+#
+# Purpose: loopback-only debug access, verbose logging, the Redis Commander
+#          UI and dev seed data. Every published port here MUST be bound to
+#          127.0.0.1 — the "Security lint compose" CI job enforces that.
+# ═══════════════════════════════════════════════════════════════════════
+
+services:
+  # Ports of a container attached ONLY to `internal: true` networks are not
+  # published at all — Docker drops the mapping by design (moby/moby#36174).
+  # Redis, TimescaleDB, test-api and redis-commander live only on internal
+  # tiers (Phase 6), so each one that publishes a loopback port below also
+  # joins a dev-only, non-internal "devhost" network that exists solely to
+  # carry the port mapping. There is one per tier, so the tiers stay
+  # isolated from each other: pulse-devhost-data only holds services that
+  # already share pulse-data, and test-api is alone on pulse-devhost-workload.
+  # The base networks are restated so the result is the same whether Compose
+  # merges or replaces the list. Side effect, dev only: a non-internal
+  # network has a default route, so these services gain outbound access.
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"                         # Loopback only — base compose publishes nothing.
+                                                      # Still requires AUTH (REDISCLI_AUTH / -a).
+    networks:
+      - pulse-data
+      - pulse-devhost-data
+
+  # ── Redis Web UI for Visual Debugging ───────────────────────────────
+  # Access at http://localhost:8081 to inspect Pub/Sub channels,
+  # cooldown keys, and general Redis state.
+  # Requires REDIS_COMMANDER_USER / REDIS_COMMANDER_PASSWORD in
+  # infrastructure/.env (compose aborts if either is unset).
+  redis-commander:
+    # Pinned: the Docker Hub `rediscommander/redis-commander:latest` image has
+    # not been rebuilt since 2021; GHCR is the maintained registry.
+    image: ghcr.io/joeferner/redis-commander:0.9.1
+    container_name: pulse-redis-commander
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password  # Redis AUTH via Docker secret
+      - HTTP_USER=${REDIS_COMMANDER_USER:?set REDIS_COMMANDER_USER in infrastructure/.env}
+      - HTTP_PASSWORD=${REDIS_COMMANDER_PASSWORD:?set REDIS_COMMANDER_PASSWORD in infrastructure/.env}
+    secrets:
+      - redis_password
+    ports:
+      - "127.0.0.1:8081:8081"                         # Loopback only — http://localhost:8081
+    depends_on:
+      - redis
+    labels:
+      com.pulse.role: infrastructure
+    networks:
+      - pulse-data                                    # Phase 6: Redis lives on the data tier now
+      - pulse-devhost-data                            # Carries the loopback port mapping
+
+  # ── TimescaleDB Development Overrides (Phase 3) ─────────────────────────
+  timescaledb:
+    ports:
+      - "127.0.0.1:5432:5432"                         # Loopback only — base compose publishes nothing.
+    volumes:
+      # Runs after 01-init.sql on a fresh volume; seeds the `dev-local`
+      # pipeline. Never mounted by the base (CI/prod) compose file.
+      - ./config/init_dev.sql:/docker-entrypoint-initdb.d/02-init_dev.sql:ro
+    networks:
+      - pulse-data
+      - pulse-devhost-data
+
+  # ── Backend Development Overrides ───────────────────────────────────
+  # Direct API/WebSocket access for `npm run dev` (ws://localhost:8000/ws)
+  # and the integration tests' default PULSE_API_URL. The backend already
+  # sits on the non-internal pulse-edge tier, so no extra network is needed.
+  pulse-backend:
+    ports:
+      - "127.0.0.1:8000:8000"                         # Loopback only — base routes it via Caddy
+
+  # ── test-api Development Overrides ──────────────────────────────────
+  # Loopback access for infrastructure/scripts/stress_demo.py (its default
+  # target is localhost:5000). The stress endpoints still require the
+  # X-Pulse-Demo-Token header (Phase 7). Trade-off: a non-internal network
+  # gives test-api outbound network access in dev, which the internal
+  # workload tier denies everywhere else. It still cannot reach the data tier.
+  test-api:
+    ports:
+      - "127.0.0.1:5000:5000"                         # Loopback only
+    networks:
+      - pulse-workload
+      - pulse-devhost-workload
+
+  # ── Agent Development Overrides ─────────────────────────────────────
+  # Phase 4: no volumes here — the agent reaches Docker through
+  # docker-socket-proxy-agent (DOCKER_HOST, set in the base file), and the
+  # source bind mount was dropped (C++ needs a rebuild anyway).
+  pulse-agent:
+    environment:
+      - LOG_LEVEL=debug                               # Verbose logging for development
+      - LOG_FORMAT=text                               # Human-readable logs instead of JSON
+    deploy:
+      resources:
+        limits:
+          memory: 128M                                # Relaxed limits for debug builds with sanitizers
+          cpus: "1.0"
+
+# Only the dev-only networks are defined here. Every other network this file
+# references (pulse-data, pulse-workload) comes from the base
+# docker-compose.yml; redefining one as `external: true` would make Compose
+# look for a pre-existing network instead of the one the base file creates.
+networks:
+  pulse-devhost-data:
+    driver: bridge
+  pulse-devhost-workload:
+    driver: bridge
