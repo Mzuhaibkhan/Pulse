@@ -16,10 +16,10 @@
 #   ./secrets/redis_password.txt. Redis, the agent and the backend all read
 #   it from /run/secrets/redis_password — it is never placed in an env var,
 #   so it does not show up in `docker inspect`. Redis is no longer published
-#   on the host (use docker-compose.dev.yml for loopback-only debug access).
+#   on the host (the dev override re-binds it to 127.0.0.1 for debug access).
 #
 # Postgres (Phase 3): TimescaleDB is no longer published on the host either
-#   (docker-compose.dev.yml re-binds it to 127.0.0.1). The backend connects as
+#   (the dev override re-binds it to 127.0.0.1). The backend connects as
 #   the least-privilege role `pulse_app`, created by init.sql with the password
 #   from ./secrets/postgres_app_password.txt — NOT as the `pulse` superuser.
 #
@@ -49,6 +49,14 @@
 #   5432 / 6379 / 5000 / 8000 / 3000 / 8080 are no longer reachable from the
 #   host; the edge proxy routes /api and /ws to the backend and everything
 #   else to the dashboard.
+#
+# Dev vs prod (Phase 9): docker-compose.override.yml (the dev override) sits
+#   next to this file, so a plain `docker compose up` AUTO-LOADS it. Run
+#   production with this file named explicitly, which disables the auto-load:
+#       docker compose -f docker-compose.yml up -d
+#   CI does the same via COMPOSE_FILE. Keep dev-only settings (debug logging,
+#   published ports, seed data, debug UIs) out of THIS file — the "Security
+#   lint compose" CI job fails if they appear. See ./README.md.
 # ═══════════════════════════════════════════════════════════════════════
 
 services:
@@ -160,7 +168,8 @@ services:
       context: ./test-workloads/api
       dockerfile: Dockerfile
     container_name: pulse-test-api
-    # No `ports:` — workloads are isolated on pulse-workload (Phase 6).
+    # No `ports:` — workloads are isolated on pulse-workload (Phase 6). The dev
+    # override re-publishes it on 127.0.0.1:5000 for scripts/stress_demo.py.
     # Phase 7: /compute, /leak, /leak/reset and /io require the header
     # `X-Pulse-Demo-Token: $TEST_API_TOKEN` and are rate limited; /health and
     # /status stay open. The app refuses to boot if the token is unset or
@@ -384,7 +393,7 @@ services:
       - postgres_password                             # Mounted at /run/secrets/postgres_password
       - postgres_app_password                         # Read by init.sql to create the pulse_app role (Phase 3)
     # No `ports:` — Postgres is reachable only on the Docker network (Phase 3).
-    # docker-compose.dev.yml publishes it on 127.0.0.1 for local tooling.
+    # docker-compose.override.yml (dev) publishes it on 127.0.0.1 for local tooling.
     volumes:
       - timescaledb_data:/var/lib/postgresql/data
       # Init scripts run once, on an empty data volume, in lexical order.
@@ -454,8 +463,8 @@ services:
       - BATCH_INSERT_SIZE=10
       - BATCH_INSERT_FLUSH_INTERVAL_SEC=1.0
       - DATA_RETENTION_DAYS=30
-    # No `ports:` — Phase 6. Reach the API at http://localhost/api via Caddy,
-    # or re-publish it on loopback with an override file for local debugging.
+    # No `ports:` — Phase 6. Reach the API at http://localhost/api via Caddy;
+    # the dev override re-publishes it on 127.0.0.1:8000 for local debugging.
     secrets:
       - redis_password
     depends_on:
@@ -618,7 +627,7 @@ networks:
     driver: bridge
   # Data tier: Redis + TimescaleDB and their two clients (backend, agent).
   # 5432/6379 are unpublished and unreachable from the host (Phase 2/3);
-  # docker-compose.dev.yml re-binds them on 127.0.0.1 for local tooling.
+  # docker-compose.override.yml (dev) re-binds them on 127.0.0.1 for local tooling.
   pulse-data:
     driver: bridge
     internal: true
