@@ -4,12 +4,15 @@ This directory holds **local-only** secret material consumed by
 [`infrastructure/docker-compose.yml`](../docker-compose.yml) through Docker's
 `secrets:` mechanism.
 
+For the end-to-end setup (`.env` plus these files, and dev vs prod compose
+usage) start with [`infrastructure/README.md`](../README.md#secrets-setup).
+
 ## Files you must create locally
 
 | File                        | Phase | Consumed by                                                        |
 | --------------------------- | ----- | ------------------------------------------------------------------ |
 | `postgres_password.txt`     | 1     | `timescaledb` (`POSTGRES_PASSWORD_FILE`)                           |
-| `redis_password.txt`        | 2     | `redis` (`--requirepass`), `pulse-agent` / `pulse-backend` (`REDIS_PASSWORD_FILE`), `redis-commander` (dev) |
+| `redis_password.txt`        | 2     | `redis` (`--requirepass`), `pulse-agent` / `pulse-backend` (`REDIS_PASSWORD_FILE`), `redis-commander` (dev override) |
 | `postgres_app_password.txt` | 3     | `timescaledb` (`config/init.sql` creates the `pulse_app` role with it) |
 
 Create them next to this README, for example:
