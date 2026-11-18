@@ -239,7 +239,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=1m,mode=1777                        # Healthcheck liveness file
-    pids_limit: 256
     logging:
       driver: json-file
       options:
@@ -253,6 +252,7 @@ services:
         limits:
           memory: 32M                                 # Hard cap — agent MUST stay under this
           cpus: "0.25"                                # Quarter of one CPU core max
+          pids: 256
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/pulse-agent-healthy"]
       interval: 10s
