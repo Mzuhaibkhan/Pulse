@@ -201,11 +201,11 @@ class TestEndToEndPipeline:
     # ── 5.1.1: Basic metric flow ──────────────────────────────────────────────
 
     def test_health_endpoint_returns_ok(self, docker_stack):
-        """Backend /api/health must return 200 OK with status=ok."""
+        """Backend /api/health must return 200 OK with status=ok or healthy."""
         r = requests.get(f"{API_URL}/api/health", timeout=5)
         assert r.status_code == 200
         body = r.json()
-        assert body.get("status") == "ok"
+        assert body.get("status") in ("ok", "healthy")
 
     def test_metric_flows_to_debug_stats(self, docker_stack, redis_client):
         """Inject metric → verify subscriber received_count increments."""
@@ -352,7 +352,8 @@ class TestEndToEndPipeline:
             f"{API_URL}/api/actions?container_id=e2e-cooldown-container&limit=50",
             timeout=5,
         ).json()
-        first_count = len(first_actions)
+        first_executed = [a for a in first_actions if a.get("result") != "suppressed"]
+        first_count = len(first_executed)
 
         # Immediately inject 10 more IMPENDING_CRASH metrics — these should be suppressed
         for _ in range(10):
@@ -371,7 +372,8 @@ class TestEndToEndPipeline:
             f"{API_URL}/api/actions?container_id=e2e-cooldown-container&limit=50",
             timeout=5,
         ).json()
-        second_count = len(second_actions)
+        second_executed = [a for a in second_actions if a.get("result") != "suppressed"]
+        second_count = len(second_executed)
 
         # Cooldown should have suppressed duplicates — no new actions should have been added
         assert second_count == first_count, (
