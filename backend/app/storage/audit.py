@@ -13,7 +13,7 @@ writes happen immediately after. A failed audit write returns -1
 but does NOT undo the action.
 """
 
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 from sqlalchemy import text
 from app.storage.database import db
 from app.api.schemas import ActionEvent
@@ -98,26 +98,32 @@ class AuditLogger:
             return -1
 
     async def get_recent_actions(
-        self, pipeline_id: str | None = None, limit: int = 50, offset: int = 0
+        self,
+        pipeline_id: str | None = None,
+        container_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
     ) -> List[Dict]:
-        """Query recent actions, optionally filtered by pipeline.
+        """Query recent actions, optionally filtered by pipeline and/or container.
 
         Used by the REST API and dashboard action feed.
         Returns rows ordered by time DESC (newest first).
         """
+        conditions = []
+        params: Dict[str, Any] = {"limit": limit, "offset": offset}
         if pipeline_id:
-            query = text("""
-                SELECT * FROM action_log
-                WHERE pipeline_id = :pipeline_id
-                ORDER BY time DESC LIMIT :limit OFFSET :offset
-            """)
-            params = {"pipeline_id": pipeline_id, "limit": limit, "offset": offset}
-        else:
-            query = text("""
-                SELECT * FROM action_log
-                ORDER BY time DESC LIMIT :limit OFFSET :offset
-            """)
-            params = {"limit": limit, "offset": offset}
+            conditions.append("pipeline_id = :pipeline_id")
+            params["pipeline_id"] = pipeline_id
+        if container_id:
+            conditions.append("container_id = :container_id")
+            params["container_id"] = container_id
+
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        query = text(f"""
+            SELECT * FROM action_log
+            {where_clause}
+            ORDER BY time DESC LIMIT :limit OFFSET :offset
+        """)
 
         try:
             async with db.get_session() as session:
