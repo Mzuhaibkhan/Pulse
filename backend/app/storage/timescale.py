@@ -20,6 +20,7 @@ BATCH INSERT STRATEGY:
 """
 
 import asyncio
+from datetime import datetime, timezone
 from typing import List, Dict, Optional
 from sqlalchemy import text
 from app.storage.database import db
@@ -29,6 +30,19 @@ from app.config import settings
 import logging
 
 logger = logging.getLogger("pulse.storage.timescale")
+
+
+def _parse_timestamp(ts: datetime | str) -> datetime:
+    """Ensure timestamp is a timezone-aware datetime instance for asyncpg."""
+    if isinstance(ts, str):
+        if ts.endswith("Z"):
+            ts = ts[:-1] + "+00:00"
+        dt = datetime.fromisoformat(ts)
+    else:
+        dt = ts
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 class TimescaleWriter:
@@ -96,7 +110,7 @@ class TimescaleWriter:
             payload: Validated MetricPayload from the Redis subscriber.
         """
         row = {
-            "time":       payload.timestamp,
+            "time":       _parse_timestamp(payload.timestamp),
             "pipeline_id":  payload.pipeline_id,
             "container_id": payload.container_id,
             "container_name": payload.container_name,
@@ -146,7 +160,7 @@ class TimescaleWriter:
         try:
             async with db.get_session() as session:
                 await session.execute(query, {
-                    "time":         features.timestamp,
+                    "time":         _parse_timestamp(features.timestamp),
                     "pipeline_id":  features.pipeline_id,
                     "container_id": features.container_id,
                     "container_name": features.container_name,
