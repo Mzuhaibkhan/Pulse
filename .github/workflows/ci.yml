@@ -206,7 +206,7 @@ jobs:
           cache: "pip"
 
       - name: Install E2E test dependencies
-        run: pip install pytest pytest-asyncio requests websockets orjson redis
+        run: pip install pytest pytest-asyncio pytest-timeout requests websockets orjson redis
 
       # Phase 1 (Secrets Management): docker-compose.yml now reads the Postgres
       # password from a gitignored Docker secret file and interpolates
