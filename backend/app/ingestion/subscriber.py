@@ -205,6 +205,26 @@ class RedisStreamsSubscriber:
         self._streams[stream_key] = ">"
         logger.info(f"Auto-registered new stream: {stream_key}")
 
+        if stream_key.startswith("pulse:telemetry:"):
+            pipeline_id = stream_key[len("pulse:telemetry:"):]
+            try:
+                from app.control.registry import pipeline_registry
+                from app.api.schemas import PipelineCreateRequest
+                if pipeline_registry.lookup(pipeline_id) is None:
+                    await pipeline_registry.register(
+                        PipelineCreateRequest(
+                            pipeline_id=pipeline_id,
+                            display_name=f"Pipeline {pipeline_id}",
+                            environment="production",
+                            host="localhost",
+                            port=2376,
+                            socket_path="/var/run/docker.sock",
+                        )
+                    )
+                    logger.info(f"Auto-registered pipeline in registry: {pipeline_id}")
+            except Exception as e:
+                logger.warning(f"Failed to auto-register pipeline {pipeline_id}: {e}")
+
     async def listen(self) -> None:
         """Main consumer loop. Runs indefinitely as a background asyncio task.
 
@@ -368,6 +388,32 @@ class RedisStreamsSubscriber:
         try:
             payload = MetricPayload(**raw)
             self._total_received += 1
+
+            from app.control.registry import pipeline_registry
+            if pipeline_registry.lookup(payload.pipeline_id) is None:
+                try:
+                    from app.api.schemas import PipelineCreateRequest
+                    await pipeline_registry.register(
+                        PipelineCreateRequest(
+                            pipeline_id=payload.pipeline_id,
+                            display_name=f"Pipeline {payload.pipeline_id}",
+                            environment=(
+                                "testing"
+                                if ("test" in payload.pipeline_id or "e2e" in payload.pipeline_id)
+                                else "production"
+                            ),
+                            host="localhost",
+                            port=2376,
+                            socket_path="/var/run/docker.sock",
+                        )
+                    )
+                    logger.info(
+                        f"Auto-registered pipeline in registry: {payload.pipeline_id}"
+                    )
+                except Exception as reg_err:
+                    logger.warning(
+                        f"Failed to auto-register pipeline {payload.pipeline_id}: {reg_err}"
+                    )
 
             if self._on_metric:
                 await self._on_metric(payload)
