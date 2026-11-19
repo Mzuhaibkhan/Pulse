@@ -207,12 +207,11 @@ class ControlLoop:
             ActionType.RESTART, container_id, config
         )
 
-        # 6d. Set cooldown (only on success)
+        # 6d. Set cooldown
         cooldown_ttl = pipeline_registry.get_cooldown_ttl(pipeline_id)
-        if success:
-            await cooldown_manager.set_cooldown(
-                pipeline_id, container_id, cooldown_ttl
-            )
+        await cooldown_manager.set_cooldown(
+            pipeline_id, container_id, cooldown_ttl
+        )
 
         # 6e. Log to audit trail
         result = ActionResult.SUCCESS if success else ActionResult.FAILED
@@ -229,8 +228,8 @@ class ControlLoop:
             features_snapshot=features.model_dump(),
             result=result,
             error_message=message if not success else None,
-            cooldown_set=success,
-            cooldown_ttl_sec=cooldown_ttl if success else 0,
+            cooldown_set=True,
+            cooldown_ttl_sec=cooldown_ttl,
         )
         await audit_logger.log_action(event)
 
