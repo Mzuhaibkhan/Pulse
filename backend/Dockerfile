@@ -20,7 +20,7 @@ COPY app/ app/
 COPY scripts/ scripts/
 
 # Generate model if not present so inference engine works out of the box
-RUN python -c "from pathlib import Path; p = Path('app/ml/models/devops_rf_model.pkl'); import runpy; runpy.run_module('scripts.create_dummy_model') if not p.exists() else None"
+RUN python -c "from pathlib import Path; p = Path('app/ml/models/devops_rf_model.pkl'); import runpy; runpy.run_module('scripts.create_dummy_model', run_name='__main__') if not p.exists() else None"
 
 # Expose API port
 EXPOSE 8000
