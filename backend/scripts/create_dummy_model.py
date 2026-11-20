@@ -1,49 +1,76 @@
 """
-Creates a dummy Random Forest model for Layer 2 development.
+Creates a deterministic, rule-labelled placeholder Random Forest model.
 
-This model produces structurally valid predictions with realistic
-class distributions. It will be replaced by the real trained model
-from Layer 3.
+The backend image builds this model when no trained model is present at
+app/ml/models/devops_rf_model.pkl. Labels are derived from the features
+(not random), so the classifier reacts sensibly to real telemetry patterns:
+
+  2 = IMPENDING_CRASH  — sustained high CPU + memory growth
+  1 = TRANSIENT_SPIKE  — high CPU without memory growth, or network bursts
+  0 = HEALTHY          — everything else
+
+It stays in place until the Layer 3 trained model is dropped in.
 
 Usage:
     python -m scripts.create_dummy_model
 """
-import numpy as np
-from sklearn.ensemble import RandomForestClassifier
-import joblib
 from pathlib import Path
 
-# Generate synthetic training data with realistic distributions
-np.random.seed(42)
-n_samples = 1000
+import joblib
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
 
-# Simulate feature distributions
-X = np.column_stack([
-    np.random.normal(50, 20, n_samples),    # cpu_1m_avg (centered around 50%)
-    np.random.normal(45, 18, n_samples),    # cpu_5m_avg (slightly lower)
-    np.random.normal(0, 5, n_samples),      # mem_30s_delta (centered at 0, leaks are positive)
-    np.random.normal(10000, 5000, n_samples),  # net_rx_1m_std
-    np.random.normal(1.0, 0.5, n_samples),  # cpu_mem_ratio
-])
+# Feature order MUST match app.ml.classifier.FEATURE_ORDER
+FEATURE_NAMES = ["cpu_1m_avg", "cpu_5m_avg", "mem_30s_delta", "net_rx_1m_std", "cpu_mem_ratio"]
+OUTPUT_PATH = Path("app/ml/models/devops_rf_model.pkl")
+N_SAMPLES = 5000
+SEED = 42
 
-# Realistic class distribution: 70% healthy, 20% transient, 10% crash
-y = np.random.choice([0, 1, 2], n_samples, p=[0.7, 0.2, 0.1])
 
-# Train model
-model = RandomForestClassifier(
-    n_estimators=100,
-    max_depth=10,
-    random_state=42,
-    n_jobs=-1,
-)
-model.fit(X, y)
+def label_features(X: np.ndarray) -> np.ndarray:
+    """Apply the labelling rules to a (n, 5) feature matrix."""
+    cpu_1m, cpu_5m, mem_delta, net_std = X[:, 0], X[:, 1], X[:, 2], X[:, 3]
 
-# Save
-output_path = Path("app/ml/models/devops_rf_model.pkl")
-output_path.parent.mkdir(parents=True, exist_ok=True)
-joblib.dump(model, output_path)
+    crash = (cpu_1m >= 80) & (cpu_5m >= 75) & (mem_delta >= 100)
+    spike = (cpu_1m >= 70) | (net_std >= 30000)
 
-print(f"✅ Dummy model saved to {output_path}")
-print("   Feature names: [cpu_1m_avg, cpu_5m_avg, mem_30s_delta, net_rx_1m_std, cpu_mem_ratio]")
-print(f"   Classes: {model.classes_}")
-print(f"   Samples: {n_samples}, Estimators: 100, Max Depth: 10")
+    return np.where(crash, 2, np.where(spike, 1, 0))
+
+
+def build_model() -> RandomForestClassifier:
+    """Sample the feature space, label it by rule, and train the forest."""
+    rng = np.random.default_rng(SEED)
+
+    X = np.column_stack([
+        rng.uniform(0, 100, N_SAMPLES),           # cpu_1m_avg
+        rng.uniform(0, 100, N_SAMPLES),           # cpu_5m_avg
+        rng.uniform(-200, 400, N_SAMPLES),        # mem_30s_delta (MB)
+        rng.uniform(0, 50000, N_SAMPLES),         # net_rx_1m_std
+        rng.uniform(0, 5, N_SAMPLES),             # cpu_mem_ratio
+    ])
+    y = label_features(X)
+
+    model = RandomForestClassifier(
+        n_estimators=100,
+        max_depth=10,
+        random_state=SEED,
+        n_jobs=-1,
+    )
+    model.fit(X, y)
+    return model
+
+
+def main() -> None:
+    model = build_model()
+
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, OUTPUT_PATH)
+
+    print(f"Placeholder model saved to {OUTPUT_PATH}")
+    print(f"   Feature names: {FEATURE_NAMES}")
+    print(f"   Classes: {model.classes_}")
+    print(f"   Samples: {N_SAMPLES}, Estimators: 100, Max Depth: 10")
+
+
+if __name__ == "__main__":
+    main()
