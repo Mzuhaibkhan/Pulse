@@ -36,7 +36,6 @@ import time
 import json
 import asyncio
 import subprocess
-import threading
 import pytest
 import requests
 import websockets
@@ -73,6 +72,11 @@ REDIS_PASSWORD = _redis_password()
 TEST_PIPELINE_ID   = "e2e-test-pipeline"
 TEST_CONTAINER_ID  = "e2e-test-container-01"
 TEST_CONTAINER_NAME = "e2e-web-1"
+
+# Per-run suffix for action-triggering containers: gives each run a fresh
+# feature buffer and avoids a cooldown left armed by a previous run against
+# a kept-alive stack (PULSE_KEEP_STACK=1, default cooldown TTL is 300s).
+RUN_ID = str(int(time.time()))
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -187,6 +191,50 @@ def inject_metric(
     return entry_id.decode() if isinstance(entry_id, bytes) else entry_id
 
 
+def inject_crash_pattern(
+    redis_client, container_id: str, container_name: str,
+    cpu: float = 90.0, interval: float = 0.15,
+    start_index: int = 0, samples: int = 20,
+) -> None:
+    """Inject high-CPU, rising-memory metrics (IMPENDING_CRASH pattern).
+
+    - CPU steadily high (cpu .. cpu+4 %)
+    - Memory rises by 25 MB per sample, so once the 12-sample warm-up is
+      reached mem_30s_delta is ~225 MB. start_index continues the trend
+      across bursts without resetting memory to 800 MB.
+    """
+    for i in range(start_index, start_index + samples):
+        inject_metric(
+            redis_client,
+            cpu=cpu + float(i % 5),
+            mem=float(800 + i * 25),
+            container_id=container_id,
+            container_name=container_name,
+        )
+        time.sleep(interval)
+
+
+def get_actions(container_id: str) -> list:
+    """Audit log entries for a single container (newest first)."""
+    resp = requests.get(
+        f"{API_URL}/api/actions",
+        params={"container_id": container_id, "limit": 100},
+        timeout=5,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def wait_for_actions(container_id: str, predicate, timeout: float = 10) -> list:
+    """Poll the audit log until predicate(actions) holds or timeout expires."""
+    deadline = time.monotonic() + timeout
+    actions = get_actions(container_id)
+    while not predicate(actions) and time.monotonic() < deadline:
+        time.sleep(1)
+        actions = get_actions(container_id)
+    return actions
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Test Suite
 # ══════════════════════════════════════════════════════════════════════════════
@@ -275,34 +323,15 @@ class TestEndToEndPipeline:
         the feature engine warm-up window and force a ML prediction of
         IMPENDING_CRASH. Then polls the audit log for a remediation action.
         """
-        before_actions = requests.get(
-            f"{API_URL}/api/actions?limit=1", timeout=5
-        ).json()
-        before_count = len(before_actions)
+        container_id = f"e2e-crash-container-{RUN_ID}"
+        before_count = len(get_actions(container_id))
 
-        # Inject 20 metrics that push feature vectors into IMPENDING_CRASH territory:
-        # - CPU steadily high (90%+)
-        # - Memory rising (simulates memory leak)
-        for i in range(20):
-            inject_metric(
-                redis_client,
-                cpu=90.0 + float(i % 5),   # 90–94% CPU
-                mem=float(800 + i * 25),    # Rising: 800 → 1275 MB
-                container_id="e2e-crash-container",
-                container_name="crash-test-web",
-            )
-            time.sleep(0.15)
+        inject_crash_pattern(redis_client, container_id, "crash-test-web")
 
         # Wait up to 10 seconds for an action to appear
-        deadline = time.monotonic() + 10
-        actions_after = []
-        while time.monotonic() < deadline:
-            resp = requests.get(f"{API_URL}/api/actions?limit=10", timeout=5)
-            if resp.status_code == 200:
-                actions_after = resp.json()
-                if len(actions_after) > before_count:
-                    break
-            time.sleep(1)
+        actions_after = wait_for_actions(
+            container_id, lambda actions: len(actions) > before_count
+        )
 
         assert len(actions_after) > before_count, (
             "No remediation action was logged after injecting 20 IMPENDING_CRASH metrics. "
@@ -335,50 +364,54 @@ class TestEndToEndPipeline:
         container C, subsequent IMPENDING_CRASH predictions for C within
         the cooldown window must NOT produce duplicate actions.
         """
-        # First, fire an action by injecting high-risk metrics
-        for _ in range(20):
-            inject_metric(
-                redis_client,
-                cpu=95.0,
-                mem=1800.0,
-                container_id="e2e-cooldown-container",
-                container_name="cooldown-test-web",
-            )
-            time.sleep(0.1)
+        container_id = f"e2e-cooldown-container-{RUN_ID}"
 
-        time.sleep(3)   # Let cooldown arm
+        def executed(actions):
+            return [a for a in actions if a.get("result") != "suppressed"]
 
-        first_actions = requests.get(
-            f"{API_URL}/api/actions?container_id=e2e-cooldown-container&limit=50",
-            timeout=5,
-        ).json()
-        first_executed = [a for a in first_actions if a.get("result") != "suppressed"]
-        first_count = len(first_executed)
+        def suppressed(actions):
+            return [a for a in actions if a.get("result") == "suppressed"]
 
-        # Immediately inject 10 more IMPENDING_CRASH metrics — these should be suppressed
-        for _ in range(10):
-            inject_metric(
-                redis_client,
-                cpu=95.0,
-                mem=1900.0,
-                container_id="e2e-cooldown-container",
-                container_name="cooldown-test-web",
-            )
-            time.sleep(0.1)
+        # Arming phase: fire a first action with the IMPENDING_CRASH pattern
+        inject_crash_pattern(
+            redis_client, container_id, "cooldown-test-web", cpu=95.0, interval=0.1
+        )
+        first_actions = wait_for_actions(
+            container_id, lambda actions: len(executed(actions)) >= 1
+        )
+        time.sleep(2)   # Let the rest of the burst drain (cooldown already armed)
+        first_actions = get_actions(container_id)
 
-        time.sleep(2)   # Allow processing
+        first_count = len(executed(first_actions))
+        first_suppressed = len(suppressed(first_actions))
+        assert first_count >= 1, (
+            "Arming phase produced no remediation action, so cooldown could not be "
+            "tested. Check that the ML model predicts IMPENDING_CRASH for this pattern."
+        )
 
-        second_actions = requests.get(
-            f"{API_URL}/api/actions?container_id=e2e-cooldown-container&limit=50",
-            timeout=5,
-        ).json()
-        second_executed = [a for a in second_actions if a.get("result") != "suppressed"]
-        second_count = len(second_executed)
+        # Second burst inside the cooldown window — must only yield suppressed entries
+        inject_crash_pattern(
+            redis_client, container_id, "cooldown-test-web", cpu=95.0, interval=0.1,
+            start_index=20, samples=10,
+        )
+        second_actions = wait_for_actions(
+            container_id,
+            lambda actions: len(suppressed(actions)) > first_suppressed,
+        )
+        time.sleep(2)   # Allow the remaining metrics to be processed
+        second_actions = get_actions(container_id)
+
+        second_count = len(executed(second_actions))
+        second_suppressed = len(suppressed(second_actions))
 
         # Cooldown should have suppressed duplicates — no new actions should have been added
         assert second_count == first_count, (
             f"Cooldown failed: action count grew from {first_count} to {second_count} "
             f"during cooldown window (duplicate actions not suppressed)."
+        )
+        assert second_suppressed > first_suppressed, (
+            f"No suppressed audit entry was logged for the second burst "
+            f"(suppressed before={first_suppressed}, after={second_suppressed})."
         )
 
     # ── 5.1.5: Dead letter queue ──────────────────────────────────────────────
