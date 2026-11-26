@@ -23,8 +23,6 @@ Coverage areas:
 import pytest
 import asyncio
 import numpy as np
-import sys
-import os
 from unittest.mock import MagicMock, patch
 
 # sys.path is configured by the root conftest.py — no manual bootstrap needed.
