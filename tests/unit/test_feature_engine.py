@@ -19,8 +19,6 @@ Coverage areas:
 
 import pytest
 import numpy as np
-import sys
-import os
 
 # sys.path is configured by the root conftest.py — no manual bootstrap needed.
 
