@@ -69,7 +69,8 @@ def test_build_is_deterministic():
     vector = np.array([[85.0, 80.0, 120.0, 5000.0, 1.5]])
     first = build_model().predict_proba(vector)
     second = build_model().predict_proba(vector)
-    np.testing.assert_array_equal(first, second)
+    # n_jobs=-1 parallel averaging can reorder float sums (~1e-17 noise).
+    np.testing.assert_allclose(first, second, rtol=1e-12, atol=1e-12)
 
 
 @pytest.mark.parametrize("cpu,samples", [(90.0, 20), (95.0, 30)])
