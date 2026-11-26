@@ -1,5 +1,4 @@
 import json
-import time
 import random
 
 start_time = 1728462890
