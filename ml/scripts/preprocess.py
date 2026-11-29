@@ -9,8 +9,8 @@ Processing pipeline (9 steps):
   2. Validate columns    — check all 13 required columns present
   3. Parse timestamps    — convert to datetime64[ns, UTC]
   4. Sort chronologically
-  5. Remove duplicates   — dedup on (timestamp, pipeline_id, container_id)
-  6. Handle missing vals — forward-fill per group, then zero-fill
+  5. Remove duplicates   — dedup on timestamp plus available run identity
+  6. Handle missing vals — forward-fill within run/instance and gap segment
   7. Type casting        — float for metrics, int for counters
   8. Data quality report — print statistics and outlier flags
   9. Save cleaned CSV    — data/processed/metrics_cleaned.csv
@@ -24,7 +24,19 @@ import argparse
 from pathlib import Path
 
 import pandas as pd
-import numpy as np
+
+if __package__:
+    from .common import RUN_PROVENANCE_FIELDS, TELEMETRY_GAP_RESET_SECONDS
+else:  # Support direct execution from ml/scripts/.
+    from common import RUN_PROVENANCE_FIELDS, TELEMETRY_GAP_RESET_SECONDS  # noqa: E402
+
+
+# pipeline_id and container_id are already required telemetry columns.
+PROVENANCE_COLUMNS = [
+    column
+    for column in RUN_PROVENANCE_FIELDS
+    if column not in {"pipeline_id", "container_id"}
+]
 
 # ── Column definitions ─────────────────────────────────────────────────
 EXPECTED_COLUMNS = [
@@ -98,7 +110,7 @@ def validate_columns(df: pd.DataFrame) -> pd.DataFrame:
     Optional v2 columns are added with default 0.0 if absent.
     Unknown extra columns are dropped.
     """
-    print(f"  [2/9] Validating columns...")
+    print("  [2/9] Validating columns...")
     missing = [c for c in EXPECTED_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(
@@ -111,8 +123,10 @@ def validate_columns(df: pd.DataFrame) -> pd.DataFrame:
         if col not in df.columns:
             df[col] = 0.0
 
-    # Keep only known columns
-    keep_cols = EXPECTED_COLUMNS + [c for c in V2_OPTIONAL_COLUMNS if c in df.columns]
+    # Keep only known columns. Provenance is retained when present but is never
+    # fabricated for legacy data that lacks run/instance identity.
+    optional_columns = V2_OPTIONAL_COLUMNS + PROVENANCE_COLUMNS
+    keep_cols = EXPECTED_COLUMNS + [c for c in optional_columns if c in df.columns]
     df = df[keep_cols]
     print(f"        Columns validated: {len(df.columns)} columns kept")
     return df
@@ -123,7 +137,7 @@ def parse_timestamps(df: pd.DataFrame) -> pd.DataFrame:
 
     Converts to UTC, handling both ISO 8601 with/without timezone info.
     """
-    print(f"  [3/9] Parsing timestamps...")
+    print("  [3/9] Parsing timestamps...")
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
     print(f"        Timestamp range: {df['timestamp'].min()} → {df['timestamp'].max()}")
     return df
@@ -132,16 +146,20 @@ def parse_timestamps(df: pd.DataFrame) -> pd.DataFrame:
 def sort_and_dedup(df: pd.DataFrame) -> pd.DataFrame:
     """Steps 4 & 5: Sort chronologically and remove exact duplicates.
 
-    Deduplication key: (timestamp, pipeline_id, container_id) —
-    handles the case where multiple capture sessions overlap in time.
+    Run and instance identity are included when available so overlapping runs
+    or container restarts are not collapsed into one observation.
     """
-    print(f"  [4/9] Sorting chronologically...")
+    print("  [4/9] Sorting chronologically...")
     df = df.sort_values("timestamp").reset_index(drop=True)
 
-    print(f"  [5/9] Removing duplicates...")
+    print("  [5/9] Removing duplicates...")
     before = len(df)
+    dedup_columns = ["timestamp", "pipeline_id", "container_id"]
+    for column in ("run_id", "instance_id"):
+        if column in df.columns:
+            dedup_columns.append(column)
     df = df.drop_duplicates(
-        subset=["timestamp", "pipeline_id", "container_id"],
+        subset=dedup_columns,
         keep="first",
     )
     after = len(df)
@@ -149,38 +167,50 @@ def sort_and_dedup(df: pd.DataFrame) -> pd.DataFrame:
     if removed:
         print(f"        Removed {removed:,} duplicate rows")
     else:
-        print(f"        No duplicates found")
+        print("        No duplicates found")
     return df
 
 
 def handle_missing_values(df: pd.DataFrame) -> pd.DataFrame:
-    """Step 6: Handle missing values with forward-fill per group, then zero-fill.
+    """Step 6: Forward-fill only within run/instance and gap segment.
 
-    Strategy:
-      1. Forward-fill WITHIN each (pipeline_id, container_id) group.
-         This preserves time-series continuity — a brief gap in collection
-         uses the last known value rather than interpolating or dropping.
-      2. Zero-fill any remaining NaN at the START of a group
-         (when there's no previous value to forward-fill from).
-      3. NEVER drop rows — every sample matters for rolling windows.
+    A telemetry gap greater than the contract threshold starts a new segment.
+    Restarts are isolated by ``instance_id`` when present. Remaining nulls at
+    the start of a segment are zero-filled instead of inheriting stale values.
     """
-    print(f"  [6/9] Handling missing values...")
-    null_before = df[NUMERIC_COLUMNS].isnull().sum().sum()
+    print("  [6/9] Handling missing values...")
+    numeric_cols = [c for c in NUMERIC_COLUMNS if c in df.columns]
+    null_before = df[numeric_cols].isnull().sum().sum()
 
     if null_before > 0:
-        # Forward-fill within each container's time series
-        numeric_cols = [c for c in NUMERIC_COLUMNS if c in df.columns]
-        df[numeric_cols] = (
-            df.groupby(["pipeline_id", "container_id"])[numeric_cols]
-            .transform(lambda g: g.ffill())
+        group_columns = ["pipeline_id", "container_id"]
+        for column in ("run_id", "instance_id"):
+            if column in df.columns:
+                group_columns.append(column)
+
+        df = df.sort_values([*group_columns, "timestamp"]).reset_index(drop=True)
+        group_ids = df.groupby(group_columns, dropna=False).ngroup()
+        gaps = (
+            df.groupby(group_columns, dropna=False)["timestamp"]
+            .diff()
+            .dt.total_seconds()
+            .gt(TELEMETRY_GAP_RESET_SECONDS)
         )
-        # Zero-fill any remaining NaN (start of group with no prior value)
+        df["_segment_group"] = group_ids
+        df["_segment"] = gaps.groupby(group_ids).cumsum()
+
+        df[numeric_cols] = (
+            df.groupby(["_segment_group", "_segment"], sort=False)[numeric_cols]
+            .transform(lambda group: group.ffill())
+        )
+        # Zero-fill only values with no predecessor in the same segment.
         df[numeric_cols] = df[numeric_cols].fillna(0.0)
+        df = df.drop(columns=["_segment_group", "_segment"])
         null_after = df[numeric_cols].isnull().sum().sum()
         print(f"        Filled {null_before:,} → {null_after} nulls")
     else:
-        print(f"        No missing values found")
-    return df
+        print("        No missing values found")
+    return df.sort_values("timestamp").reset_index(drop=True)
 
 
 def cast_types(df: pd.DataFrame) -> pd.DataFrame:
@@ -189,7 +219,7 @@ def cast_types(df: pd.DataFrame) -> pd.DataFrame:
     Float columns: cpu_usage_pct, memory_usage_mb, memory_limit_mb, memory_usage_pct
     Int columns:   disk_*_bytes, network_*_bytes, tcp_connections, packet_drops, pids_current
     """
-    print(f"  [7/9] Casting types...")
+    print("  [7/9] Casting types...")
     for col in FLOAT_COLUMNS:
         if col in df.columns:
             df[col] = df[col].astype(float)
@@ -198,7 +228,7 @@ def cast_types(df: pd.DataFrame) -> pd.DataFrame:
         if col in df.columns:
             df[col] = df[col].fillna(0).astype(int)
 
-    print(f"        Types cast successfully")
+    print("        Types cast successfully")
     return df
 
 
@@ -209,7 +239,7 @@ def print_quality_report(df: pd.DataFrame) -> None:
     High-stress pre-crash samples ARE statistical outliers by design —
     removing them would destroy the training signal for IMPENDING_CRASH.
     """
-    print(f"\n  [8/9] Data Quality Report")
+    print("\n  [8/9] Data Quality Report")
     print(f"  {'─'*50}")
     print(f"  Total rows:       {len(df):,}")
     print(f"  Pipelines:        {df['pipeline_id'].nunique()}")
@@ -219,14 +249,14 @@ def print_quality_report(df: pd.DataFrame) -> None:
     print()
 
     numeric_cols = [c for c in NUMERIC_COLUMNS if c in df.columns]
-    print(f"  Feature Statistics:")
+    print("  Feature Statistics:")
     print(df[numeric_cols].describe().round(2).to_string(
         max_cols=6,
         col_space=14,
     ))
     print()
 
-    print(f"  Outlier Detection (IQR method — flagged only, not removed):")
+    print("  Outlier Detection (IQR method — flagged only, not removed):")
     for col in ["cpu_usage_pct", "memory_usage_mb", "network_rx_bytes", "tcp_connections"]:
         if col not in df.columns:
             continue
@@ -257,11 +287,11 @@ def main():
     input_dir  = Path(args.input)
     output_dir = Path(args.output)
 
-    print(f"╔══════════════════════════════════════════════════╗")
-    print(f"║  Pulse ML — Data Preprocessor")
+    print("╔══════════════════════════════════════════════════╗")
+    print("║  Pulse ML — Data Preprocessor")
     print(f"║  Input:  {input_dir}")
     print(f"║  Output: {output_dir}")
-    print(f"╚══════════════════════════════════════════════════╝\n")
+    print("╚══════════════════════════════════════════════════╝\n")
 
     df = load_raw_data(input_dir)
     df = validate_columns(df)
