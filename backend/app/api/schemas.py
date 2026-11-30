@@ -101,26 +101,45 @@ class MetricPayload(BaseModel):
 class FeatureVector(BaseModel):
     """Engineered features fed to the ML model.
 
-    The 5 core features:
-      1. cpu_1m_avg     — Rolling mean of CPU over 1 minute (smooths noise)
-      2. cpu_5m_avg     — Rolling mean of CPU over 5 minutes (sustained trends)
-      3. mem_30s_delta  — Memory change over 30 seconds (leak detection)
-      4. net_rx_1m_std  — Network RX volatility over 1 minute (spike detection)
-      5. cpu_mem_ratio  — Instantaneous CPU/memory imbalance
+    v2 introduces 17 time-aware features (see ml.contracts.FEATURE_ORDER).
+    The engine computes windows from elapsed time, not row count, and derives
+    rates from cumulative counters with explicit reset handling.
 
-    Plus pass-through fields for dashboard display.
+    The five original v1 field names are retained for backward compatibility
+    with downstream consumers (classifier, Timescale storage) until Part 7/8
+    migrates them. Where a v1 name matches a v2 name (cpu_1m_avg, cpu_5m_avg)
+    it is the same field; the remaining v1 names are aliases populated from
+    their v2 equivalents.
     """
     pipeline_id:    str
     container_id:   str
     container_name: str
     timestamp:      datetime | str
 
-    # Core ML features
+    # ── v1 core features (retained for backward compat) ──
     cpu_1m_avg:    float
     cpu_5m_avg:    float
     mem_30s_delta: float
     net_rx_1m_std: float
     cpu_mem_ratio: float
+
+    # ── v2 time-aware features (canonical contracts.FEATURE_ORDER) ──
+    # cpu_1m_avg and cpu_5m_avg above ARE the v2 fields (same name).
+    cpu_current:              float = 0.0
+    cpu_1m_std:               float = 0.0
+    cpu_1m_max:               float = 0.0
+    cpu_trend_1m_pct_per_min: float = 0.0
+    memory_utilization_pct:   float = 0.0
+    memory_limit_known:       float = 0.0
+    mem_30s_delta_mb:         float = 0.0
+    mem_30s_delta_pct:        float = 0.0
+    mem_5m_slope_mb_per_min:  float = 0.0
+    net_rx_rate_1m_avg_bps:   float = 0.0
+    net_rx_rate_1m_std_bps:   float = 0.0
+    net_tx_rate_1m_avg_bps:   float = 0.0
+    packet_drop_rate_1m:      float = 0.0
+    disk_io_rate_1m_bps:      float = 0.0
+    pids_delta_5m:            float = 0.0
 
     # Pass-through for dashboard
     raw_cpu:        float
