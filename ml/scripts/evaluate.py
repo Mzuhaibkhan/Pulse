@@ -23,6 +23,7 @@ Usage:
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
 import joblib
 import matplotlib
@@ -39,18 +40,31 @@ from sklearn.metrics import (
     confusion_matrix,
     roc_curve,
 )
-from sklearn.model_selection import cross_val_score, learning_curve
+from sklearn.model_selection import StratifiedGroupKFold, cross_val_score, learning_curve
 from sklearn.preprocessing import label_binarize
 
-# ── Feature contract — must match train_model.py ───────────────────────
-FEATURE_COLUMNS = [
-    "cpu_1m_avg",
-    "cpu_5m_avg",
-    "mem_30s_delta",
-    "net_rx_1m_std",
-    "cpu_mem_ratio",
-]
+if __package__:
+    from .split_data import (
+        TEST,
+        TRAIN,
+        VALIDATION,
+        load_manifest,
+        split_row_index,
+        verify_manifest_hash,
+    )
+else:  # Support direct execution from ml/scripts/.
+    from split_data import (  # noqa: E402
+        TEST,
+        TRAIN,
+        VALIDATION,
+        load_manifest,
+        split_row_index,
+        verify_manifest_hash,
+    )
+
+# ── Feature/target columns are read from the model bundle at runtime. ──
 TARGET_COLUMN = "system_state"
+RUN_COLUMN = "run_id"
 
 LABEL_NAMES  = {0: "HEALTHY", 1: "TRANSIENT_SPIKE", 2: "IMPENDING_CRASH"}
 CLASS_COLORS = {0: "#a6e3a1", 1: "#f9e2af", 2: "#f38ba8"}  # green / yellow / red
@@ -66,12 +80,16 @@ def parse_args() -> argparse.Namespace:
         description="Evaluate trained model and generate visualizations"
     )
     parser.add_argument(
-        "--model", type=str, default="models/devops_rf_model.pkl",
-        help="Path to trained model pickle (default: models/devops_rf_model.pkl)"
+        "--model", type=str, default="models/selected_model.joblib",
+        help="Path to model bundle (default: models/selected_model.joblib)"
     )
     parser.add_argument(
         "--data", type=str, default="data/labeled/metrics_labeled.csv",
         help="Path to labeled CSV (default: data/labeled/metrics_labeled.csv)"
+    )
+    parser.add_argument(
+        "--manifest", type=str, default="data/labeled/split_manifest.json",
+        help="Path to split_manifest.json (default: data/labeled/split_manifest.json)"
     )
     parser.add_argument(
         "--output", type=str, default="reports/",
@@ -80,27 +98,89 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_data_and_model(model_path: Path, data_path: Path) -> tuple:
-    """Load the trained model and labeled dataset, perform temporal split."""
-    print(f"  Loading model: {model_path}")
-    model = joblib.load(model_path)
+def load_bundle(model_path: Path) -> tuple:
+    """Load a training bundle (dict) or a legacy raw estimator.
 
+    Returns ``(model, feature_columns, bundle_meta)``. The Part 5 bundle carries
+    its own feature contract so evaluation never hard-codes the v1 columns.
+    """
+    print(f"  Loading model: {model_path}")
+    obj = joblib.load(model_path)
+    if isinstance(obj, dict) and "model" in obj:
+        return obj["model"], list(obj.get("feature_columns", [])), obj
+    # Legacy raw estimator — no embedded feature contract.
+    return obj, [], {}
+
+
+def load_evaluation_split(
+    feature_columns: list,
+    data_path: Path,
+    manifest_path: Path,
+) -> tuple:
+    """Load labeled data and the persisted run split — no 80/20 reconstruction.
+
+    The held-out ``test`` runs are used for final reporting only. Cross-val and
+    learning curves run on ``train + validation`` so the test split never leaks.
+    """
     print(f"  Loading data:  {data_path}")
     df = pd.read_csv(data_path)
     df = df.sort_values("timestamp").reset_index(drop=True)
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
 
-    X = df[FEATURE_COLUMNS].fillna(0.0).values.astype(float)
+    if not feature_columns:
+        raise ValueError(
+            "Model bundle carries no feature contract. Re-train with "
+            "train_model.py (Part 5) so evaluation uses the persisted split."
+        )
+    if RUN_COLUMN not in df.columns:
+        raise ValueError(
+            f"Labeled data is missing the '{RUN_COLUMN}' column required by the "
+            "run-scoped split."
+        )
+    manifest_path = Path(manifest_path)
+    if not manifest_path.exists():
+        raise FileNotFoundError(
+            f"Split manifest not found: {manifest_path}. Run split_data.py first."
+        )
+
+    manifest = load_manifest(manifest_path)
+    verify_manifest_hash(manifest, df)
+    print(f"  Verified dataset hash against split manifest ({manifest['dataset_hash']}).")
+
+    indices = split_row_index(df, cast("dict[str, str]", manifest["assignments"]))
+    test_idx = indices[TEST]
+    tuning_idx = np.concatenate([indices[TRAIN], indices[VALIDATION]])
+    if test_idx.size == 0 or tuning_idx.size == 0:
+        raise ValueError("Empty test or tuning split — re-run split_data.py.")
+
+    X = df[feature_columns].fillna(0.0).values.astype(float)
     y = df[TARGET_COLUMN].values.astype(int)
+    groups = df[RUN_COLUMN].astype(str).values
 
-    # Same 80/20 temporal split as train_model.py
-    split_idx = int(len(X) * 0.80)
-    X_train, X_test = X[:split_idx], X[split_idx:]
-    y_train, y_test = y[:split_idx], y[split_idx:]
-    ts_test = df["timestamp"].values[split_idx:]
+    X_test, y_test = X[test_idx], y[test_idx]
+    ts_test = df["timestamp"].values[test_idx]
+    X_tune, y_tune, g_tune = X[tuning_idx], y[tuning_idx], groups[tuning_idx]
 
-    print(f"  Train: {len(X_train):,} | Test: {len(X_test):,}")
-    return model, X_train, X_test, y_train, y_test, ts_test
+    print(f"  Tune (train+val): {len(X_tune):,} | Test (held-out): {len(X_test):,}")
+    return df, X_test, y_test, ts_test, X_tune, y_tune, g_tune
+
+
+def _extract_importances(model):
+    """Return feature_importances_, unwrapping a calibration wrapper if present."""
+    if hasattr(model, "feature_importances_"):
+        return model.feature_importances_
+    for attr in ("base_estimator", "estimator"):
+        inner = getattr(model, attr, None)
+        if inner is not None and hasattr(inner, "feature_importances_"):
+            return inner.feature_importances_
+    calibrated = getattr(model, "calibrated_classifiers_", None)
+    if calibrated:
+        inner = getattr(calibrated[0], "base_estimator", None) or getattr(
+            calibrated[0], "estimator", None
+        )
+        if inner is not None and hasattr(inner, "feature_importances_"):
+            return inner.feature_importances_
+    return None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -136,9 +216,12 @@ def plot_confusion_matrix(
 # ─────────────────────────────────────────────────────────────────────────────
 # Plot 2: Feature Importance
 # ─────────────────────────────────────────────────────────────────────────────
-def plot_feature_importance(model, names: list, path: Path) -> None:
-    """Horizontal bar chart sorted most → least important."""
-    importances = model.feature_importances_
+def plot_feature_importance(model, names: list, path: Path) -> bool:
+    """Horizontal bar chart sorted most -> least important. Returns False if skipped."""
+    importances = _extract_importances(model)
+    if importances is None:
+        print("  \u23ed  skipped feature_importance.png (model exposes no feature_importances_)")
+        return False
     indices = np.argsort(importances)  # ascending for horizontal barh
 
     fig, ax = plt.subplots(figsize=(9, 5))
@@ -164,6 +247,7 @@ def plot_feature_importance(model, names: list, path: Path) -> None:
     fig.savefig(path, dpi=FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
     print(f"  ✅ {path}")
+    return True
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -332,6 +416,7 @@ def plot_prediction_timeline(
 # ─────────────────────────────────────────────────────────────────────────────
 def write_text_report(
     model,
+    feature_columns: list,
     X_train: np.ndarray,
     X_test: np.ndarray,
     y_train: np.ndarray,
@@ -345,15 +430,20 @@ def write_text_report(
     artifacts: list,
 ) -> Path:
     """Write the structured text evaluation report to reports/evaluation_report.txt."""
-    importances = dict(zip(FEATURE_COLUMNS, model.feature_importances_))
+    imp_arr = _extract_importances(model)
+    if imp_arr is not None:
+        importances = dict(zip(feature_columns, imp_arr))
+    else:
+        importances = {f: 0.0 for f in feature_columns}
     target_names = [LABEL_NAMES[c] for c in sorted(model.classes_)]
     report = classification_report(y_test, y_pred, target_names=target_names, zero_division=0)
     params = model.get_params()
 
     bar_width = 12
+    max_imp = max(importances.values()) if importances else 0.0
     imp_lines = []
     for feat, imp in sorted(importances.items(), key=lambda x: -x[1]):
-        bar = "█" * int(bar_width * imp / max(importances.values()))
+        bar = "\u2588" * int(bar_width * imp / max_imp) if max_imp > 0 else ""
         imp_lines.append(f"  {feat:20s}: {imp:.4f}  {bar}")
 
     report_path = output_dir / "evaluation_report.txt"
@@ -404,17 +494,19 @@ def write_text_report(
 # ─────────────────────────────────────────────────────────────────────────────
 def main():
     args = parse_args()
-    model_path  = Path(args.model)
-    data_path   = Path(args.data)
-    output_dir  = Path(args.output)
+    model_path    = Path(args.model)
+    data_path     = Path(args.data)
+    manifest_path = Path(args.manifest)
+    output_dir    = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"╔══════════════════════════════════════════════════╗")
-    print(f"║  Pulse ML — Model Evaluation")
-    print(f"║  Model:  {model_path}")
-    print(f"║  Data:   {data_path}")
-    print(f"║  Output: {output_dir}")
-    print(f"╚══════════════════════════════════════════════════╝\n")
+    print("╔══════════════════════════════════════════════════╗")
+    print("║  Pulse ML — Model Evaluation")
+    print(f"║  Model:    {model_path}")
+    print(f"║  Data:     {data_path}")
+    print(f"║  Manifest: {manifest_path}")
+    print(f"║  Output:   {output_dir}")
+    print("╚══════════════════════════════════════════════════╝\n")
 
     if not model_path.exists():
         raise FileNotFoundError(f"Model not found: {model_path}. Run train_model.py first.")
@@ -423,22 +515,25 @@ def main():
 
     plt.style.use(STYLE)
 
-    # Load
-    model, X_train, X_test, y_train, y_test, ts_test = load_data_and_model(
-        model_path, data_path
+    # Load bundle + persisted run split (no 80/20 reconstruction).
+    model, feature_columns, _bundle = load_bundle(model_path)
+    _df, X_test, y_test, ts_test, X_tune, y_tune, g_tune = load_evaluation_split(
+        feature_columns, data_path, manifest_path
     )
     y_pred = model.predict(X_test)
     accuracy = accuracy_score(y_test, y_pred)
 
-    # Cross-validation
-    print(f"\n  Running 5-fold cross-validation (this may take a moment)...")
+    # Cross-validation on train+validation only, grouped by run (never test).
+    print("\n  Running grouped 5-fold cross-validation on tuning splits...")
+    splitter = StratifiedGroupKFold(n_splits=5)
     cv_scores = cross_val_score(
-        model, np.vstack([X_train, X_test]),
-        np.concatenate([y_train, y_test]),
-        cv=5, scoring="f1_weighted", n_jobs=-1,
+        model, X_tune, y_tune,
+        groups=g_tune,
+        cv=splitter.split(X_tune, y_tune, g_tune),
+        scoring="f1_weighted", n_jobs=-1,
     )
 
-    print(f"\n  Generating 6 visualizations...\n")
+    print("\n  Generating visualizations...\n")
 
     artifacts = []
 
@@ -447,10 +542,10 @@ def main():
     plot_confusion_matrix(y_test, y_pred, p)
     artifacts.append(str(p))
 
-    # Plot 2
+    # Plot 2 (skipped for models that expose no feature importances)
     p = output_dir / "feature_importance.png"
-    plot_feature_importance(model, FEATURE_COLUMNS, p)
-    artifacts.append(str(p))
+    if plot_feature_importance(model, feature_columns, p):
+        artifacts.append(str(p))
 
     # Plot 3
     p = output_dir / "confidence_distribution.png"
@@ -462,11 +557,10 @@ def main():
     plot_roc_curves(model, X_test, y_test, p)
     artifacts.append(str(p))
 
-    # Plot 5
+    # Plot 5 (learning curve runs on tuning data only)
     p = output_dir / "learning_curve.png"
-    print(f"  Generating learning curve (slower — trains multiple models)...")
-    plot_learning_curve(model, np.vstack([X_train, X_test]),
-                        np.concatenate([y_train, y_test]), p)
+    print("  Generating learning curve (slower — trains multiple models)...")
+    plot_learning_curve(model, X_tune, y_tune, p)
     artifacts.append(str(p))
 
     # Plot 6
@@ -477,14 +571,14 @@ def main():
     # Text report
     p = output_dir / "evaluation_report.txt"
     write_text_report(
-        model, X_train, X_test, y_train, y_test, y_pred,
+        model, feature_columns, X_tune, X_test, y_tune, y_test, y_pred,
         accuracy, cv_scores, model_path, data_path, output_dir,
         artifacts + [str(p)],
     )
     artifacts.append(str(p))
 
     print(f"\n{'='*55}")
-    print(f"  ✅ Evaluation complete!")
+    print("  ✅ Evaluation complete!")
     print(f"     Accuracy: {accuracy:.4f} ({accuracy*100:.2f}%)")
     print(f"     CV F1:    {cv_scores.mean():.4f} ± {cv_scores.std():.4f}")
     print(f"     Artifacts: {len(artifacts)} files in {output_dir}")
