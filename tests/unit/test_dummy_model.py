@@ -13,7 +13,7 @@ Run:
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import joblib
@@ -73,13 +73,22 @@ def test_build_is_deterministic():
     np.testing.assert_allclose(first, second, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize("cpu,samples", [(90.0, 20), (95.0, 30)])
+@pytest.mark.parametrize("cpu,samples", [(90.0, 40), (95.0, 60)])
 def test_e2e_feature_sequences_trigger_crash(model, cpu, samples):
-    """Both E2E patterns stay above the action threshold after warm-up."""
+    """Both E2E patterns stay above the action threshold after warm-up.
+
+    v2 windows are elapsed-time based, so payloads advance a real timestamp.
+    At a 3s cadence the 60s warm-up needs 20 samples, and a +25 MB/sample ramp
+    produces a 30-second memory delta of 10 steps x 25 MB = 250 MB.
+    """
     engine = FeatureEngine()
     classifier = Classifier()
     classifier._model = model
     predictions = []
+
+    base = datetime(2026, 10, 3, tzinfo=timezone.utc)
+    interval = 3  # seconds
+    warmup_samples = int(60 // interval)  # first eligible index (elapsed >= 60s)
 
     for i in range(samples):
         memory = float(800 + i * 25)
@@ -87,7 +96,7 @@ def test_e2e_feature_sequences_trigger_crash(model, cpu, samples):
             pipeline_id="e2e-test-pipeline",
             container_id="e2e-test-container",
             container_name="e2e-test-web",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=base + timedelta(seconds=i * interval),
             metrics=MetricData(
                 cpu_usage_pct=cpu + float(i % 5),
                 memory_usage_mb=memory,
@@ -104,10 +113,11 @@ def test_e2e_feature_sequences_trigger_crash(model, cpu, samples):
         )
         features = engine.ingest(payload)
         if features is not None:
-            assert features.mem_30s_delta == 225.0
+            assert features.mem_30s_delta == 250.0
             predictions.append(classifier.predict(features))
 
-    assert len(predictions) == samples - engine.MIN_SAMPLES + 1
+    assert len(predictions) == samples - warmup_samples
+    assert len(predictions) > 0
     for prediction in predictions:
         assert prediction.state == PredictionState.IMPENDING_CRASH
         assert prediction.confidence >= 0.7
