@@ -1,357 +1,516 @@
 """
-Pulse ML Pipeline — Model Training & Export (Step 5)
+Pulse ML Pipeline — Model Training & Selection (Step 5b)
 
-Trains a Random Forest classifier on the labeled dataset and serializes it
-for Layer 2's inference engine.
+Leakage-safe model selection over run-scoped splits produced by
+``split_data.py``. The final test split and the shifted OOS runs are never
+touched during tuning or calibration.
 
-Training configuration:
-  Algorithm:      RandomForestClassifier
-  n_estimators:   100
-  max_depth:      10
-  class_weight:   "balanced"  (handles class imbalance automatically)
-  random_state:   42
-  n_jobs:         -1          (use all CPU cores)
-  Split:          80/20, shuffle=False  (CRITICAL: preserves temporal order)
+Flow (plan section 5):
+  1. Load the labeled dataset and the persisted ``split_manifest.json``; verify
+     the dataset fingerprint so training cannot drift from the split.
+  2. Split whole runs into train / validation / test / oos by ``run_id``.
+  3. Compare four candidates on identical splits:
+        * corrected five-feature Random Forest baseline
+        * v2 Random Forest
+        * v2 Extra Trees
+        * v2 Histogram Gradient Boosting
+     Each uses randomized search (<= TOTAL_SEARCH_BUDGET configs across all
+     candidates) scored by macro-F1 with StratifiedGroupKFold over TRAIN runs.
+  4. Select the best candidate that clears the crash recall/precision and
+     false-alarm gates on VALIDATION.
+  5. Fit a sigmoid calibrator on VALIDATION predictions only; keep it only if it
+     improves VALIDATION Brier and ECE without breaking the crash gates.
+  6. Refit the chosen estimator (and calibrator, if kept) on TRAIN + VALIDATION,
+     then evaluate the held-out TEST split exactly once.
 
-Feature order (MUST match Layer 2's classifier.py):
-  [cpu_1m_avg, cpu_5m_avg, mem_30s_delta, net_rx_1m_std, cpu_mem_ratio]
-
-Outputs:
-  models/devops_rf_model.pkl           — primary model (loaded by Layer 2)
-  models/devops_rf_model_v<ts>.pkl     — versioned backup
-  models/training_metadata.json        — training provenance record
-  ../backend/app/ml/models/            — auto-copied for Layer 2
-
-Usage:
-    python scripts/train_model.py
-    python scripts/train_model.py --tune   # GridSearchCV (slower, better)
-    python scripts/train_model.py \\
-        --input  data/labeled/metrics_labeled.csv \\
-        --output models/devops_rf_model.pkl
+The result is written as a self-describing bundle to ``models/selected_model
+.joblib`` plus ``models/model_selection.json``. Deployment to the backend is a
+gated step handled later (export_bundle / classifier migration), so this script
+never overwrites the backend runtime model.
 """
 
+from __future__ import annotations
+
 import argparse
-import hashlib
 import json
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
 import joblib
 import numpy as np
-import sklearn
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import GridSearchCV, cross_val_score
-from sklearn.metrics import classification_report, accuracy_score
 import pandas as pd
+import sklearn
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    HistGradientBoostingClassifier,
+    RandomForestClassifier,
+)
+from sklearn.metrics import (
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
+from sklearn.model_selection import RandomizedSearchCV, StratifiedGroupKFold
 
-# ── Feature contract — must match Layer 2's classifier.py exactly ──────
-FEATURE_COLUMNS = [
-    "cpu_1m_avg",      # Feature 0
-    "cpu_5m_avg",      # Feature 1
-    "mem_30s_delta",   # Feature 2
-    "net_rx_1m_std",   # Feature 3
-    "cpu_mem_ratio",   # Feature 4
-]
+if __package__:
+    from .common import FEATURE_ORDER
+    from .split_data import (
+        TEST,
+        TRAIN,
+        VALIDATION,
+        load_manifest,
+        split_row_index,
+        verify_manifest_hash,
+    )
+else:  # Support direct execution from ml/scripts/.
+    from common import FEATURE_ORDER  # noqa: E402
+    from split_data import (  # noqa: E402
+        TEST,
+        TRAIN,
+        VALIDATION,
+        load_manifest,
+        split_row_index,
+        verify_manifest_hash,
+    )
+
 TARGET_COLUMN = "system_state"
+RUN_COLUMN = "run_id"
+TIMESTAMP_COLUMN = "timestamp"
+CRASH_CLASS = 2
 
-# ── Default hyperparameters ─────────────────────────────────────────────
-DEFAULT_PARAMS = {
-    "n_estimators": 100,
-    "max_depth":    10,
-    "class_weight": "balanced",
-    "random_state": 42,
-    "n_jobs":       -1,
-}
-
-# ── GridSearchCV tuning grid ────────────────────────────────────────────
-TUNING_GRID = {
-    "n_estimators":    [50, 100, 200],
-    "max_depth":       [5, 10, 15, 20, None],
-    "min_samples_split": [2, 5, 10],
-    "min_samples_leaf":  [1, 2, 4],
-    "class_weight":    ["balanced", None],
-}
+# v1 baseline (five features) and v2 (contract order, seventeen features).
+V1_FEATURES = [
+    "cpu_1m_avg",
+    "cpu_5m_avg",
+    "mem_30s_delta",
+    "net_rx_1m_std",
+    "cpu_mem_ratio",
+]
+V2_FEATURES = list(FEATURE_ORDER)
 
 LABEL_NAMES = {0: "HEALTHY", 1: "TRANSIENT_SPIKE", 2: "IMPENDING_CRASH"}
 
+# ── Selection gates (validation). Full release gates live in evaluate.py. ─────
+GATE_CRASH_RECALL = 0.80
+GATE_CRASH_PRECISION = 0.75
+GATE_FALSE_ALARMS_PER_HOUR = 0.20
+
+TOTAL_SEARCH_BUDGET = 30  # randomized configs shared across candidates
+CV_FOLDS = 5
+RANDOM_STATE = 42
+
+_RF_DIST = {
+    "n_estimators": [100, 200, 300],
+    "max_depth": [10, 15, 20, None],
+    "min_samples_split": [2, 5, 10],
+    "min_samples_leaf": [1, 2, 4],
+    "max_features": ["sqrt", None],
+}
+_HGB_DIST = {
+    "learning_rate": [0.05, 0.1, 0.2],
+    "max_iter": [100, 200, 300],
+    "max_depth": [None, 10, 20],
+    "min_samples_leaf": [10, 20, 40],
+    "l2_regularization": [0.0, 0.1, 1.0],
+}
+
+
+def build_candidates(n_iter: int) -> list[dict]:
+    """The four comparison candidates, each bound to its feature set."""
+    rf_common = dict(class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1)
+    return [
+        {
+            "name": "baseline_rf_v1",
+            "features": V1_FEATURES,
+            "estimator": RandomForestClassifier(**rf_common),
+            "dist": _RF_DIST,
+            "n_iter": n_iter,
+        },
+        {
+            "name": "rf_v2",
+            "features": V2_FEATURES,
+            "estimator": RandomForestClassifier(**rf_common),
+            "dist": _RF_DIST,
+            "n_iter": n_iter,
+        },
+        {
+            "name": "extra_trees_v2",
+            "features": V2_FEATURES,
+            "estimator": ExtraTreesClassifier(**rf_common),
+            "dist": _RF_DIST,
+            "n_iter": n_iter,
+        },
+        {
+            "name": "hist_gb_v2",
+            "features": V2_FEATURES,
+            "estimator": HistGradientBoostingClassifier(random_state=RANDOM_STATE),
+            "dist": _HGB_DIST,
+            "n_iter": n_iter,
+        },
+    ]
+
+
+# ── Metrics helpers ──────────────────────────────────────────────────────────
+
+def container_hours(df_split: pd.DataFrame) -> float:
+    """Total run wall-clock hours in a split (for false-alarms-per-hour)."""
+    if df_split.empty or TIMESTAMP_COLUMN not in df_split.columns:
+        return 0.0
+    ts = pd.to_datetime(df_split[TIMESTAMP_COLUMN], utc=True, errors="coerce")
+    total_seconds = 0.0
+    for _run, grp in ts.groupby(df_split[RUN_COLUMN].astype(str)):
+        span = grp.dropna()
+        if span.size >= 2:
+            total_seconds += (span.max() - span.min()).total_seconds()
+    return total_seconds / 3600.0
+
+
+def crash_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> tuple[float, float]:
+    """Crash-vs-rest precision/recall (class ``CRASH_CLASS`` treated as positive).
+
+    Binarised explicitly so it stays valid when the split still contains all
+    three classes (``average="binary"`` rejects a multiclass target otherwise).
+    """
+    y_bin_true = (np.asarray(y_true) == CRASH_CLASS).astype(int)
+    y_bin_pred = (np.asarray(y_pred) == CRASH_CLASS).astype(int)
+    precision = precision_score(y_bin_true, y_bin_pred, zero_division=0)
+    recall = recall_score(y_bin_true, y_bin_pred, zero_division=0)
+    return float(precision), float(recall)
+
+
+def false_alarms_per_hour(
+    y_true: np.ndarray, y_pred: np.ndarray, hours: float
+) -> float:
+    """Non-crash rows predicted as crash, normalised by container-hours."""
+    false_alarms = int(np.sum((y_true != CRASH_CLASS) & (y_pred == CRASH_CLASS)))
+    return float(false_alarms / hours) if hours > 0 else 0.0
+
+
+def multiclass_brier(y_true: np.ndarray, proba: np.ndarray, classes: list[int]) -> float:
+    onehot = np.zeros_like(proba)
+    for col, cls in enumerate(classes):
+        onehot[:, col] = (y_true == cls).astype(float)
+    return float(np.mean(np.sum((proba - onehot) ** 2, axis=1)))
+
+
+def expected_calibration_error(
+    y_true: np.ndarray, proba: np.ndarray, n_bins: int = 10
+) -> float:
+    confidences = np.max(proba, axis=1)
+    accuracies = (np.argmax(proba, axis=1) == y_true).astype(float)
+    bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    n = len(y_true)
+    for lo, hi in zip(bin_edges[:-1], bin_edges[1:]):
+        mask = (confidences > lo) & (confidences <= hi)
+        if not np.any(mask):
+            continue
+        avg_conf = confidences[mask].mean()
+        avg_acc = accuracies[mask].mean()
+        ece += (mask.sum() / n) * abs(avg_conf - avg_acc)
+    return float(ece)
+
+
+def gates_passed(crash_recall: float, crash_precision: float, fa_per_hour: float) -> bool:
+    return (
+        crash_recall >= GATE_CRASH_RECALL
+        and crash_precision >= GATE_CRASH_PRECISION
+        and fa_per_hour <= GATE_FALSE_ALARMS_PER_HOUR
+    )
+
+
+# ── Split construction ───────────────────────────────────────────────────────
+
+def load_labeled_and_split(
+    input_path: Path, manifest_path: Path
+) -> tuple[pd.DataFrame, dict, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Load labeled data + manifest, verify hash, return train/val/test frames."""
+    df = pd.read_csv(input_path)
+    manifest = load_manifest(manifest_path)
+    verify_manifest_hash(manifest, df)
+
+    assignments = cast("dict[str, str]", manifest["assignments"])
+    indices = split_row_index(df, assignments)
+
+    def frame(split: str) -> pd.DataFrame:
+        return df.iloc[indices[split]].reset_index(drop=True)
+
+    return df, manifest, frame(TRAIN), frame(VALIDATION), frame(TEST)
+
+
+def _matrix(split_df: pd.DataFrame, features: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    missing = [c for c in features if c not in split_df.columns]
+    if missing:
+        raise ValueError(f"Missing feature columns for candidate: {missing}")
+    X = split_df[features].fillna(0.0).values.astype(float)
+    y = split_df[TARGET_COLUMN].values.astype(int)
+    groups = split_df[RUN_COLUMN].astype(str).values
+    return X, y, groups
+
+
+def search_candidate(
+    candidate: dict, train_df: pd.DataFrame, val_df: pd.DataFrame, cv_folds: int
+) -> dict:
+    """Randomized grouped search on train runs, then validation gate metrics."""
+    features = candidate["features"]
+    X_tr, y_tr, groups_tr = _matrix(train_df, features)
+
+    splitter = StratifiedGroupKFold(n_splits=cv_folds)
+    search = RandomizedSearchCV(
+        estimator=candidate["estimator"],
+        param_distributions=candidate["dist"],
+        n_iter=candidate["n_iter"],
+        scoring="f1_macro",
+        cv=splitter.split(X_tr, y_tr, groups_tr),
+        random_state=RANDOM_STATE,
+        n_jobs=-1,
+    )
+    search.fit(X_tr, y_tr, groups=groups_tr)
+
+    best = search.best_estimator_
+    X_val, y_val, _ = _matrix(val_df, features)
+    proba_val = best.predict_proba(X_val)
+    pred_val = np.argmax(proba_val, axis=1)
+    # Map back through classes_ so argmax yields real class IDs.
+    pred_val = best.classes_[pred_val]
+
+    hours = container_hours(val_df)
+    cprec, crec = crash_metrics(y_val, pred_val)
+    fa = false_alarms_per_hour(y_val, pred_val, hours)
+    macro = float(f1_score(y_val, pred_val, average="macro", zero_division=0))
+
+    return {
+        "name": candidate["name"],
+        "features": features,
+        "estimator": best,
+        "cv_macro_f1": float(search.best_score_),
+        "best_params": search.best_params_,
+        "val_macro_f1": macro,
+        "val_crash_precision": cprec,
+        "val_crash_recall": crec,
+        "val_false_alarms_per_hour": fa,
+        "val_brier": multiclass_brier(y_val, proba_val, list(best.classes_)),
+        "val_ece": expected_calibration_error(y_val, proba_val),
+        "gates_passed": gates_passed(crec, cprec, fa),
+        "_val_df": val_df,
+    }
+
+
+def select_candidate(results: list[dict]) -> dict:
+    """Prefer gate-passing candidates by validation macro-F1; else best overall."""
+    eligible = [r for r in results if r["gates_passed"]]
+    pool = eligible or results
+    return max(pool, key=lambda r: (r["val_macro_f1"], r["cv_macro_f1"]))
+
+
+def maybe_calibrate(selected: dict) -> dict:
+    """Fit a sigmoid calibrator on validation; keep only if Brier & ECE improve."""
+    val_df = selected["_val_df"]
+    features = selected["features"]
+    X_val, y_val, _ = _matrix(val_df, features)
+    base = selected["estimator"]
+
+    proba_before = base.predict_proba(X_val)
+    brier_before = multiclass_brier(y_val, proba_before, list(base.classes_))
+    ece_before = expected_calibration_error(y_val, proba_before)
+
+    try:
+        calibrator = CalibratedClassifierCV(estimator=base, method="sigmoid", cv="prefit")
+        calibrator.fit(X_val, y_val)
+    except Exception:  # noqa: BLE001 — calibration is optional; fall back to base
+        calibrator = None
+
+    keep = False
+    brier_after = ece_after = float("nan")
+    if calibrator is not None:
+        proba_after = calibrator.predict_proba(X_val)
+        pred_after = calibrator.classes_[np.argmax(proba_after, axis=1)]
+        brier_after = multiclass_brier(y_val, proba_after, list(calibrator.classes_))
+        ece_after = expected_calibration_error(y_val, proba_after)
+        hours = container_hours(val_df)
+        cprec, crec = crash_metrics(y_val, pred_after)
+        fa = false_alarms_per_hour(y_val, pred_after, hours)
+        keep = (
+            brier_after < brier_before
+            and ece_after < ece_before
+            and gates_passed(crec, cprec, fa)
+        )
+
+    selected["calibration"] = {
+        "kept": bool(keep),
+        "brier_before": round(brier_before, 6),
+        "brier_after": None if np.isnan(brier_after) else round(brier_after, 6),
+        "ece_before": round(ece_before, 6),
+        "ece_after": None if np.isnan(ece_after) else round(ece_after, 6),
+    }
+    selected["_calibrator"] = calibrator if keep else None
+    return selected
+
+
+def finalize(
+    selected: dict, train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: pd.DataFrame
+) -> dict:
+    """Refit on train+validation and evaluate the held-out test split once."""
+    features = selected["features"]
+    fit_df = pd.concat([train_df, val_df], ignore_index=True)
+    X_fit, y_fit, groups_fit = _matrix(fit_df, features)
+
+    # Clone the chosen estimator with its selected params, then refit.
+    base = selected["estimator"]
+    final_estimator = base.__class__(**base.get_params())
+    if selected["calibration"]["kept"]:
+        final_model = CalibratedClassifierCV(
+            estimator=final_estimator, method="sigmoid", cv=min(CV_FOLDS, _min_class_count(y_fit))
+        )
+    else:
+        final_model = final_estimator
+    final_model.fit(X_fit, y_fit)
+
+    X_test, y_test, _ = _matrix(test_df, features)
+    proba_test = final_model.predict_proba(X_test)
+    pred_test = final_model.classes_[np.argmax(proba_test, axis=1)]
+
+    hours = container_hours(test_df)
+    cprec, crec = crash_metrics(y_test, pred_test)
+    test_metrics = {
+        "macro_f1": float(f1_score(y_test, pred_test, average="macro", zero_division=0)),
+        "crash_precision": cprec,
+        "crash_recall": crec,
+        "false_alarms_per_hour": false_alarms_per_hour(y_test, pred_test, hours),
+        "brier": multiclass_brier(y_test, proba_test, list(final_model.classes_)),
+        "ece": expected_calibration_error(y_test, proba_test),
+        "confusion_matrix": confusion_matrix(y_test, pred_test, labels=[0, 1, 2]).tolist(),
+        "n_rows": int(len(y_test)),
+        "container_hours": round(hours, 4),
+    }
+
+    bundle = {
+        "model": final_model,
+        "feature_columns": features,
+        "feature_schema_version": 2 if features == V2_FEATURES else 1,
+        "classes": [int(c) for c in final_model.classes_],
+        "selected_candidate": selected["name"],
+        "calibration_kept": selected["calibration"]["kept"],
+        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "sklearn_version": sklearn.__version__,
+    }
+    return {"bundle": bundle, "test_metrics": test_metrics, "final_model": final_model}
+
+
+def _min_class_count(y: np.ndarray) -> int:
+    _counts = np.bincount(y.astype(int))
+    return int(max(2, _counts[_counts > 0].min()))
+
+
+def persist(bundle: dict, selection: dict, output_dir: Path) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_path = output_dir / "selected_model.joblib"
+    joblib.dump(bundle, model_path)
+
+    selection_path = output_dir / "model_selection.json"
+    with open(selection_path, "w", encoding="utf-8") as handle:
+        json.dump(selection, handle, indent=2)
+    print(f"  Saved bundle  -> {model_path}")
+    print(f"  Saved metrics -> {selection_path}")
+
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Train RandomForest classifier on labeled telemetry"
-    )
-    parser.add_argument(
-        "--input", type=str,
-        default="data/labeled/metrics_labeled.csv",
-        help="Path to labeled CSV (default: data/labeled/metrics_labeled.csv)"
-    )
-    parser.add_argument(
-        "--output", type=str,
-        default="models/devops_rf_model.pkl",
-        help="Output path for trained model (default: models/devops_rf_model.pkl)"
-    )
-    parser.add_argument(
-        "--tune", action="store_true",
-        help="Run GridSearchCV hyperparameter tuning (slower, better accuracy)"
-    )
+    parser = argparse.ArgumentParser(description="Leakage-safe v2 model selection")
+    parser.add_argument("--input", type=str, default="data/labeled/metrics_labeled.csv")
+    parser.add_argument("--manifest", type=str, default="data/labeled/split_manifest.json")
+    parser.add_argument("--output-dir", type=str, default="models")
+    parser.add_argument("--search-budget", type=int, default=TOTAL_SEARCH_BUDGET)
+    parser.add_argument("--cv-folds", type=int, default=CV_FOLDS)
     return parser.parse_args()
 
 
-def load_and_split(input_path: Path) -> tuple:
-    """Steps 1-3: Load, prepare features, and split the labeled dataset.
+def run_selection(
+    input_path: Path, manifest_path: Path, output_dir: Path,
+    search_budget: int = TOTAL_SEARCH_BUDGET, cv_folds: int = CV_FOLDS,
+) -> dict:
+    df, manifest, train_df, val_df, test_df = load_labeled_and_split(input_path, manifest_path)
+    if train_df.empty or val_df.empty or test_df.empty:
+        raise ValueError("A model split is empty — check the split manifest / dataset size.")
 
-    CRITICAL: shuffle=False preserves temporal order.
-    Shuffling would create data leakage — rolling-window features computed
-    from future samples would appear in the training set.
+    n_iter = max(1, search_budget // 4)
+    candidates = build_candidates(n_iter)
 
-    Returns:
-        X_train, X_test, y_train, y_test, timestamps_test, data_hash
-    """
-    print(f"  [1/9] Loading labeled data from {input_path}...")
-    df = pd.read_csv(input_path)
-    df = df.sort_values("timestamp").reset_index(drop=True)
-    print(f"        Loaded {len(df):,} rows")
+    print(f"  Runs: train={train_df[RUN_COLUMN].nunique()} "
+          f"val={val_df[RUN_COLUMN].nunique()} test={test_df[RUN_COLUMN].nunique()}")
+    print(f"  Rows: train={len(train_df):,} val={len(val_df):,} test={len(test_df):,}")
+    print(f"  Searching {len(candidates)} candidates "
+          f"({n_iter} configs each, grouped {cv_folds}-fold CV)...\n")
 
-    # Validate feature columns
-    missing_features = [c for c in FEATURE_COLUMNS if c not in df.columns]
-    if missing_features:
-        raise ValueError(
-            f"Missing feature columns: {missing_features}. "
-            f"Run feature_engineer.py before train_model.py."
-        )
-    if TARGET_COLUMN not in df.columns:
-        raise ValueError(
-            f"Missing target column '{TARGET_COLUMN}'. "
-            f"Run label_data.py before train_model.py."
-        )
+    results = []
+    for cand in candidates:
+        try:
+            res = search_candidate(cand, train_df, val_df, cv_folds)
+        except ValueError as exc:
+            print(f"    [skip] {cand['name']}: {exc}")
+            continue
+        results.append(res)
+        flag = "OK " if res["gates_passed"] else "gate"
+        print(f"    [{flag}] {res['name']:18s} cv_F1={res['cv_macro_f1']:.4f} "
+              f"val_F1={res['val_macro_f1']:.4f} "
+              f"crashR={res['val_crash_recall']:.3f} crashP={res['val_crash_precision']:.3f}")
 
-    # ── Step 2: Prepare X and y ──
-    print(f"  [2/9] Preparing features and labels...")
-    X = df[FEATURE_COLUMNS].fillna(0.0).values.astype(float)
-    y = df[TARGET_COLUMN].values.astype(int)
+    if not results:
+        raise RuntimeError("No candidate could be trained.")
 
-    class_dist = {LABEL_NAMES[c]: int((y == c).sum()) for c in sorted(set(y))}
-    print(f"        Class distribution: {class_dist}")
+    selected = select_candidate(results)
+    print(f"\n  Selected: {selected['name']}")
+    selected = maybe_calibrate(selected)
+    print(f"  Calibration kept: {selected['calibration']['kept']}")
 
-    # Compute reproducible hash of the dataset for metadata
-    data_hash = hashlib.md5(X.tobytes()).hexdigest()[:16]
+    final = finalize(selected, train_df, val_df, test_df)
 
-    # Compute timestamps for test set (used in evaluation)
-    if "timestamp" in df.columns:
-        timestamps = pd.to_datetime(df["timestamp"]).values
-    else:
-        timestamps = None
-
-    # ── Step 3: Temporal train/test split ──
-    # shuffle=False is CRITICAL: preserves time ordering
-    print(f"  [3/9] Splitting: 80% train / 20% test (temporal, no shuffle)...")
-    split_idx = int(len(X) * 0.80)
-    X_train, X_test = X[:split_idx], X[split_idx:]
-    y_train, y_test = y[:split_idx], y[split_idx:]
-    ts_test = timestamps[split_idx:] if timestamps is not None else None
-    print(f"        Train: {len(X_train):,} | Test: {len(X_test):,}")
-
-    return X_train, X_test, y_train, y_test, ts_test, data_hash
-
-
-def train_model(
-    X_train: np.ndarray,
-    y_train: np.ndarray,
-    tune: bool,
-) -> tuple:
-    """Step 4: Train the Random Forest classifier.
-
-    Args:
-        X_train: Training feature matrix.
-        y_train: Training labels.
-        tune: If True, run GridSearchCV to find best hyperparameters.
-
-    Returns:
-        Tuple of (trained_model, final_params).
-    """
-    if tune:
-        print(f"  [4/9] GridSearchCV hyperparameter tuning "
-              f"({len(TUNING_GRID['n_estimators'])} × "
-              f"{len(TUNING_GRID['max_depth'])} × "
-              f"... combinations)...")
-        print(f"        This may take several minutes...")
-        base = RandomForestClassifier(random_state=42, n_jobs=-1)
-        search = GridSearchCV(
-            estimator=base,
-            param_grid=TUNING_GRID,
-            scoring="f1_weighted",
-            cv=5,
-            n_jobs=-1,
-            verbose=1,
-        )
-        search.fit(X_train, y_train)
-        model = search.best_estimator_
-        final_params = search.best_params_
-        print(f"        Best params: {final_params}")
-        print(f"        Best CV F1:  {search.best_score_:.4f}")
-    else:
-        print(f"  [4/9] Training RandomForestClassifier (default params)...")
-        model = RandomForestClassifier(**DEFAULT_PARAMS)
-        model.fit(X_train, y_train)
-        final_params = DEFAULT_PARAMS
-
-    return model, final_params
-
-
-def evaluate_model(
-    model: RandomForestClassifier,
-    X_train: np.ndarray,
-    X_test: np.ndarray,
-    y_train: np.ndarray,
-    y_test: np.ndarray,
-) -> tuple:
-    """Steps 5-6: Evaluate model performance on the held-out test set.
-
-    Returns:
-        Tuple of (accuracy, cv_scores, feature_importances_dict).
-    """
-    # ── Step 5: Test set evaluation ──
-    print(f"  [5/9] Evaluating on test set...")
-    y_pred = model.predict(X_test)
-    accuracy = accuracy_score(y_test, y_pred)
-
-    target_names = [LABEL_NAMES[c] for c in sorted(model.classes_)]
-    report = classification_report(
-        y_test, y_pred,
-        target_names=target_names,
-        zero_division=0,
-    )
-    print(f"\n  Test Accuracy: {accuracy:.4f} ({accuracy*100:.2f}%)")
-    print(f"\n  Classification Report:\n")
-    for line in report.splitlines():
-        print(f"    {line}")
-
-    # ── Step 6: Cross-validation on training set ──
-    print(f"\n  [6/9] 5-fold cross-validation on training set...")
-    cv_scores = cross_val_score(
-        model, X_train, y_train,
-        cv=5, scoring="f1_weighted", n_jobs=-1,
-    )
-    print(f"        CV F1: {cv_scores.mean():.4f} ± {cv_scores.std():.4f}")
-    print(f"        Scores: {[f'{s:.4f}' for s in cv_scores]}")
-
-    # ── Feature importances ──
-    importances = dict(zip(FEATURE_COLUMNS, model.feature_importances_))
-    print(f"\n  Feature Importances:")
-    bar_width = 20
-    for feat, imp in sorted(importances.items(), key=lambda x: -x[1]):
-        bar = "█" * int(bar_width * imp)
-        print(f"    {feat:20s}: {imp:.4f}  {bar}")
-
-    return accuracy, cv_scores, importances
-
-
-def serialize_model(
-    model: RandomForestClassifier,
-    output_path: Path,
-) -> None:
-    """Steps 7-8: Save the model and create a versioned backup."""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # ── Step 7: Save primary model ──
-    print(f"\n  [7/9] Saving model to {output_path}...")
-    joblib.dump(model, output_path)
-    size_kb = output_path.stat().st_size / 1024
-    print(f"        Saved ({size_kb:.1f} KB)")
-
-    # ── Versioned backup ──
-    version = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    versioned_path = output_path.parent / f"devops_rf_model_v{version}.pkl"
-    shutil.copy2(output_path, versioned_path)
-    print(f"        Versioned backup: {versioned_path.name}")
-
-    # ── Step 8: Copy to Layer 2 backend ──
-    backend_dir = Path("../backend/app/ml/models")
-    if backend_dir.exists() or True:  # Create even if parent doesn't exist yet
-        backend_dir.mkdir(parents=True, exist_ok=True)
-        backend_dest = backend_dir / "devops_rf_model.pkl"
-        shutil.copy2(output_path, backend_dest)
-        print(f"\n  [8/9] Copied to Layer 2: {backend_dest}")
-    else:
-        print(f"  [8/9] Layer 2 backend not found at {backend_dir} — skipping copy")
-
-
-def save_metadata(
-    output_path: Path,
-    final_params: dict,
-    accuracy: float,
-    cv_scores: np.ndarray,
-    importances: dict,
-    n_train: int,
-    n_test: int,
-    data_hash: str,
-    model: RandomForestClassifier,
-) -> None:
-    """Step 9: Save training provenance record as JSON."""
-    print(f"  [9/9] Saving training metadata...")
-    metadata = {
-        "trained_at":    datetime.now(timezone.utc).isoformat(),
-        "model_type":    "RandomForestClassifier",
-        "sklearn_version": sklearn.__version__,
-        "parameters":    {
-            k: v for k, v in final_params.items()
-            if k not in ("n_jobs",)  # Non-reproducible params excluded
+    selection_record = {
+        "selected_candidate": selected["name"],
+        "features": selected["features"],
+        "best_params": {k: v for k, v in selected["best_params"].items()},
+        "dataset_hash": manifest["dataset_hash"],
+        "split_seed": manifest.get("seed"),
+        "cv_macro_f1": round(selected["cv_macro_f1"], 6),
+        "validation": {
+            "macro_f1": round(selected["val_macro_f1"], 6),
+            "crash_precision": round(selected["val_crash_precision"], 6),
+            "crash_recall": round(selected["val_crash_recall"], 6),
+            "false_alarms_per_hour": round(selected["val_false_alarms_per_hour"], 6),
+            "gates_passed": selected["gates_passed"],
         },
-        "features":      FEATURE_COLUMNS,
-        "target":        TARGET_COLUMN,
-        "classes":       list(int(c) for c in model.classes_),
-        "n_train_samples": n_train,
-        "n_test_samples":  n_test,
-        "accuracy":        round(float(accuracy), 6),
-        "cv_mean_f1":      round(float(cv_scores.mean()), 6),
-        "cv_std_f1":       round(float(cv_scores.std()), 6),
-        "cv_scores":       [round(float(s), 6) for s in cv_scores],
-        "feature_importances": {k: round(float(v), 6) for k, v in importances.items()},
-        "data_hash":     data_hash,
+        "calibration": selected["calibration"],
+        "test": {k: v for k, v in final["test_metrics"].items()},
+        "candidates": [
+            {
+                "name": r["name"],
+                "cv_macro_f1": round(r["cv_macro_f1"], 6),
+                "val_macro_f1": round(r["val_macro_f1"], 6),
+                "val_crash_recall": round(r["val_crash_recall"], 6),
+                "val_crash_precision": round(r["val_crash_precision"], 6),
+                "gates_passed": r["gates_passed"],
+            }
+            for r in results
+        ],
     }
-
-    metadata_path = output_path.parent / "training_metadata.json"
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f, indent=2)
-    print(f"        Saved to {metadata_path}")
+    persist(final["bundle"], selection_record, output_dir)
+    return selection_record
 
 
-def main():
+def main() -> None:
     args = parse_args()
-    input_path  = Path(args.input)
-    output_path = Path(args.output)
-
-    print(f"╔══════════════════════════════════════════════════╗")
-    print(f"║  Pulse ML — Model Training")
-    print(f"║  Input:  {input_path}")
-    print(f"║  Output: {output_path}")
-    print(f"║  Tuning: {'GridSearchCV (5-fold)' if args.tune else 'Default params'}")
-    print(f"╚══════════════════════════════════════════════════╝\n")
-
-    if not input_path.exists():
-        raise FileNotFoundError(
-            f"Labeled CSV not found: {input_path}. "
-            f"Run label_data.py first."
-        )
-
-    # Execute the 9-step pipeline
-    X_train, X_test, y_train, y_test, ts_test, data_hash = load_and_split(input_path)
-    model, final_params = train_model(X_train, y_train, args.tune)
-    accuracy, cv_scores, importances = evaluate_model(
-        model, X_train, X_test, y_train, y_test
+    print("Pulse ML - Leakage-Safe Model Selection")
+    record = run_selection(
+        Path(args.input), Path(args.manifest), Path(args.output_dir),
+        search_budget=args.search_budget, cv_folds=args.cv_folds,
     )
-    serialize_model(model, output_path)
-    save_metadata(
-        output_path, final_params, accuracy, cv_scores, importances,
-        len(X_train), len(X_test), data_hash, model,
-    )
-
-    print(f"\n{'='*55}")
-    print(f"  ✅ Training complete!")
-    print(f"     Model:    {output_path}")
-    print(f"     Accuracy: {accuracy:.4f} ({accuracy*100:.2f}%)")
-    print(f"     CV F1:    {cv_scores.mean():.4f} ± {cv_scores.std():.4f}")
-    print(f"{'='*55}")
+    test = record["test"]
+    print("\n  Final TEST (evaluated once):")
+    print(f"    macro-F1={test['macro_f1']:.4f} "
+          f"crashR={test['crash_recall']:.3f} crashP={test['crash_precision']:.3f} "
+          f"FA/h={test['false_alarms_per_hour']:.3f} ECE={test['ece']:.3f}")
 
 
 if __name__ == "__main__":
