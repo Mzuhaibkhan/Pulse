@@ -1,15 +1,12 @@
 """
 Pulse Control Engine — ML Classifier (Random Forest Inference) v2
 
-Loads a serialized scikit-learn Random Forest model from disk and runs
-predict_proba() on 5-feature vectors produced by the Feature Engine.
+Loads a validated, self-describing model bundle from disk and runs
+``predict_proba()`` on feature vectors produced by the Feature Engine.
 
-Features (MUST match training order):
-  0. cpu_1m_avg       — Rolling 1-min CPU mean
-  1. cpu_5m_avg       — Rolling 5-min CPU mean
-  2. mem_30s_delta    — Memory change over 30 seconds
-  3. net_rx_1m_std    — Network RX volatility
-  4. cpu_mem_ratio    — CPU/memory imbalance
+Exported v2 bundles define their exact 17-feature order, class IDs, prediction
+horizon, and action confidence threshold. Legacy bare estimators built by the
+backend image remain supported with the original five-feature v1 order.
 
 Output classes:
   0 = HEALTHY          — Normal operating range
@@ -31,28 +28,42 @@ UPGRADE (Phase 2.3 — Project Afterburner):
 """
 
 import asyncio
-import time
-import numpy as np
-import joblib
 import logging
+import math
+import time
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any, cast
+
+import joblib
+import numpy as np
+
 from app.api.schemas import (
     FeatureVector,
     PredictionResult,
     PredictionState,
 )
 from app.config import settings
+from app.ml.contracts import (
+    CLASS_LABELS,
+    DEFAULT_CONFIDENCE_THRESHOLD,
+    FEATURE_ORDER as V2_FEATURE_ORDER,
+    FEATURE_SCHEMA_VERSION,
+    PREDICTION_HORIZON_SECONDS,
+)
 
 logger = logging.getLogger("pulse.ml.classifier")
 
-# Feature extraction order — MUST match training pipeline exactly
-FEATURE_ORDER = [
-    "cpu_1m_avg",       # Feature 0
-    "cpu_5m_avg",       # Feature 1
-    "mem_30s_delta",    # Feature 2
-    "net_rx_1m_std",    # Feature 3
-    "cpu_mem_ratio",    # Feature 4
-]
+# Legacy build-time dummy models are bare estimators trained on five features.
+V1_FEATURE_ORDER = (
+    "cpu_1m_avg",
+    "cpu_5m_avg",
+    "mem_30s_delta",
+    "net_rx_1m_std",
+    "cpu_mem_ratio",
+)
+FEATURE_ORDER = list(V1_FEATURE_ORDER)
+CANONICAL_CLASSES = tuple(sorted(CLASS_LABELS))
 
 STATE_LABELS = {
     PredictionState.HEALTHY:         "HEALTHY",
@@ -67,96 +78,202 @@ class Classifier:
     def __init__(self):
         self._model = None
         self._model_path: str = settings.model_path
-        self._total_inferences:  int   = 0
-        self._last_inference_ms: float = 0.0  # Phase 3.1: exposed via Prometheus histogram
+        self._feature_columns = V1_FEATURE_ORDER
+        self._feature_schema_version = 1
+        self._model_classes = np.asarray(CANONICAL_CLASSES, dtype=int)
+        self._confidence_threshold = DEFAULT_CONFIDENCE_THRESHOLD
+        self._total_inferences: int = 0
+        self._last_inference_ms: float = 0.0
+
+    @staticmethod
+    def _validate_classes(values: object) -> np.ndarray:
+        if not isinstance(values, Iterable) or isinstance(values, (str, bytes)):
+            raise ValueError("model classes are missing or invalid")
+        try:
+            numeric = np.asarray(list(values), dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("model classes must be numeric integer IDs") from exc
+        if numeric.ndim != 1 or not np.isfinite(numeric).all():
+            raise ValueError("model classes must be finite integer IDs")
+        if not np.equal(numeric, np.floor(numeric)).all():
+            raise ValueError("model classes must be integer IDs")
+        classes = numeric.astype(int)
+        if sorted(classes.tolist()) != list(CANONICAL_CLASSES):
+            raise ValueError(f"model classes must be exactly {list(CANONICAL_CLASSES)}")
+        return classes
+
+    @staticmethod
+    def _validate_threshold(value: object, name: str) -> float:
+        if isinstance(value, bool) or not isinstance(
+            value, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError(f"{name} must be numeric")
+        try:
+            number = float(cast(Any, value))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be numeric") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"{name} must be finite")
+        return number
+
+    def _reset_loaded_state(self) -> None:
+        self._model = None
+        self._feature_columns = V1_FEATURE_ORDER
+        self._feature_schema_version = 1
+        self._model_classes = np.asarray(CANONICAL_CLASSES, dtype=int)
+        self._confidence_threshold = DEFAULT_CONFIDENCE_THRESHOLD
+
+    def _load_bundle(self, bundle: dict[str, Any]) -> None:
+        required = {
+            "model",
+            "feature_columns",
+            "feature_schema_version",
+            "classes",
+            "prediction_horizon_seconds",
+            "confidence_threshold",
+        }
+        missing = sorted(required.difference(bundle))
+        if missing:
+            raise ValueError(f"Model bundle is missing fields: {missing}")
+
+        schema_version = bundle["feature_schema_version"]
+        if (
+            isinstance(schema_version, bool)
+            or not isinstance(schema_version, int)
+            or schema_version not in (1, FEATURE_SCHEMA_VERSION)
+        ):
+            raise ValueError(f"Unsupported feature schema version: {schema_version!r}")
+        expected_features = (
+            V2_FEATURE_ORDER if schema_version == FEATURE_SCHEMA_VERSION else V1_FEATURE_ORDER
+        )
+        if bundle["feature_columns"] != list(expected_features):
+            raise ValueError("Bundle feature order does not match its schema contract")
+
+        self._validate_classes(bundle["classes"])
+        horizon = self._validate_threshold(
+            bundle["prediction_horizon_seconds"], "prediction_horizon_seconds"
+        )
+        if horizon != PREDICTION_HORIZON_SECONDS:
+            raise ValueError("Bundle prediction horizon does not match the runtime contract")
+        threshold = self._validate_threshold(bundle["confidence_threshold"], "confidence_threshold")
+        if not 0.0 <= threshold <= 1.0 or threshold != DEFAULT_CONFIDENCE_THRESHOLD:
+            raise ValueError("Bundle confidence threshold does not match the action contract")
+
+        model = bundle["model"]
+        if not callable(getattr(model, "predict_proba", None)):
+            raise ValueError("Bundle model does not provide predict_proba()")
+        model_classes = self._validate_classes(getattr(model, "classes_", None))
+
+        self._model = model
+        self._feature_columns = tuple(expected_features)
+        self._feature_schema_version = int(schema_version)
+        self._model_classes = model_classes
+        self._confidence_threshold = threshold
 
     def load_model(self) -> None:
-        """Load serialized .pkl model from disk.
-
-        Called once during FastAPI lifespan startup.
-        Validates that the loaded object has a predict_proba() method
-        (required for confidence-scored predictions).
-        """
+        """Load and validate a bundle, or adopt a legacy bare estimator."""
+        self._reset_loaded_state()
         path = Path(self._model_path)
         if not path.exists():
             logger.warning(
-                f"Model file not found: {path}. "
-                f"Classifier will return HEALTHY for all inputs."
+                "Model file not found: %s. Classifier will return HEALTHY for all inputs.",
+                path,
             )
             return
 
         try:
-            self._model = joblib.load(path)
-            if not hasattr(self._model, "predict_proba"):
-                raise ValueError(
-                    f"Loaded model ({type(self._model).__name__}) "
-                    f"does not have predict_proba()"
-                )
+            artifact = joblib.load(path)
+            if isinstance(artifact, dict):
+                self._load_bundle(artifact)
+            else:
+                if not callable(getattr(artifact, "predict_proba", None)):
+                    raise ValueError("Legacy model does not provide predict_proba()")
+                model_classes = self._validate_classes(getattr(artifact, "classes_", None))
+                self._model = artifact
+                self._model_classes = model_classes
             logger.info(
-                f"ML model loaded: {path} "
-                f"(type={type(self._model).__name__}, "
-                f"classes={getattr(self._model, 'classes_', 'N/A')})"
+                "ML model loaded: %s (type=%s, classes=%s, schema=%s)",
+                path,
+                type(self._model).__name__,
+                self._model_classes.tolist(),
+                self._feature_schema_version,
             )
-        except Exception as e:
-            logger.error(f"Failed to load model: {e}")
-            self._model = None
+        except Exception as exc:
+            logger.error("Failed to load model: %s", exc)
+            self._reset_loaded_state()
 
     def is_loaded(self) -> bool:
         """Check if a model is loaded and ready for inference."""
         return self._model is not None and hasattr(self._model, "predict_proba")
 
+    def should_alert(self, prediction: PredictionResult) -> bool:
+        """Apply the loaded model's action threshold to a crash prediction."""
+        return (
+            prediction.state == PredictionState.IMPENDING_CRASH
+            and prediction.confidence >= self._confidence_threshold
+        )
+
+    def _fallback(self, features: FeatureVector, confidence: float) -> PredictionResult:
+        return PredictionResult(
+            pipeline_id=features.pipeline_id,
+            container_id=features.container_id,
+            container_name=features.container_name,
+            timestamp=features.timestamp,
+            state=PredictionState.HEALTHY,
+            confidence=confidence,
+            features=features,
+            state_label="HEALTHY",
+        )
+
     def predict(self, features: FeatureVector) -> PredictionResult:
-        """Run inference on a single feature vector.
+        """Run inference using the loaded bundle's exact feature and class order.
 
-        Steps:
-          1. Extract 5 features in FEATURE_ORDER → numpy array
-          2. Call predict_proba() → array of shape (1, n_classes)
-          3. argmax → predicted class index
-          4. max → confidence for the predicted class
-          5. Map to PredictionState enum
-          6. Check against confidence threshold (log if low)
-          7. Return PredictionResult with full context
-
-        If no model is loaded, returns HEALTHY with confidence=1.0
-        (safe fallback — no autonomous actions are triggered).
+        Missing or invalid models fail closed to HEALTHY. A failed inference uses
+        confidence 0.0 so it can never trigger autonomous remediation.
         """
         model = self._model
-        if not self.is_loaded() or model is None or not hasattr(model, "predict_proba"):
-            return PredictionResult(
-                pipeline_id=features.pipeline_id,
-                container_id=features.container_id,
-                container_name=features.container_name,
-                timestamp=features.timestamp,
-                state=PredictionState.HEALTHY,
-                confidence=1.0,
-                features=features,
-                state_label="HEALTHY",
-            )
-
-        # Extract features in the exact order the model was trained on
-        feature_array = np.array([[
-            getattr(features, name) for name in FEATURE_ORDER
-        ]])
+        if not self.is_loaded() or model is None:
+            return self._fallback(features, confidence=1.0)
 
         t0 = time.perf_counter()
         try:
-            # predict_proba returns shape (1, n_classes)
-            probabilities = model.predict_proba(feature_array)[0]
+            feature_array = np.asarray(
+                [[getattr(features, name) for name in self._feature_columns]], dtype=float
+            )
+            if feature_array.shape != (1, len(self._feature_columns)):
+                raise ValueError("Feature vector has an invalid shape")
+            if not np.isfinite(feature_array).all():
+                raise ValueError("Feature vector contains non-finite values")
+
+            raw_probabilities = np.asarray(model.predict_proba(feature_array), dtype=float)
+            if raw_probabilities.shape != (1, len(CANONICAL_CLASSES)):
+                raise ValueError("Model probabilities have an invalid shape")
+            if (
+                not np.isfinite(raw_probabilities).all()
+                or (raw_probabilities < 0.0).any()
+                or (raw_probabilities > 1.0).any()
+                or not np.isclose(raw_probabilities.sum(axis=1)[0], 1.0, atol=1e-6)
+            ):
+                raise ValueError("Model probabilities are not a finite distribution")
+
+            probabilities = np.empty(len(CANONICAL_CLASSES), dtype=float)
+            for column, class_id in enumerate(self._model_classes):
+                probabilities[int(class_id)] = raw_probabilities[0, column]
             predicted_class = int(np.argmax(probabilities))
             confidence = float(probabilities[predicted_class])
-
             state = PredictionState(predicted_class)
-            state_label = STATE_LABELS.get(state, "UNKNOWN")
+            state_label = STATE_LABELS[state]
 
             self._total_inferences += 1
             self._last_inference_ms = (time.perf_counter() - t0) * 1000
-
-            # Log low-confidence predictions for debugging
-            if confidence < settings.prediction_confidence_threshold:
+            if confidence < self._confidence_threshold:
                 logger.info(
-                    f"Low confidence prediction: {state_label} "
-                    f"({confidence:.3f} < {settings.prediction_confidence_threshold}) "
-                    f"for {features.pipeline_id}/{features.container_name}"
+                    "Low confidence prediction: %s (%.3f < %.3f) for %s/%s",
+                    state_label,
+                    confidence,
+                    self._confidence_threshold,
+                    features.pipeline_id,
+                    features.container_name,
                 )
 
             return PredictionResult(
@@ -169,24 +286,15 @@ class Classifier:
                 features=features,
                 state_label=state_label,
             )
-
-        except Exception as e:
+        except Exception as exc:
             self._last_inference_ms = (time.perf_counter() - t0) * 1000
             logger.error(
-                f"Prediction failed for "
-                f"{features.pipeline_id}/{features.container_name}: {e}"
+                "Prediction failed for %s/%s: %s",
+                features.pipeline_id,
+                features.container_name,
+                exc,
             )
-            # Safe fallback: report healthy so no remediation is triggered
-            return PredictionResult(
-                pipeline_id=features.pipeline_id,
-                container_id=features.container_id,
-                container_name=features.container_name,
-                timestamp=features.timestamp,
-                state=PredictionState.HEALTHY,
-                confidence=0.0,
-                features=features,
-                state_label="HEALTHY",
-            )
+            return self._fallback(features, confidence=0.0)
 
     async def predict_async(self, features: FeatureVector) -> PredictionResult:
         """Non-blocking ML inference — runs predict() in a thread pool.
@@ -214,6 +322,8 @@ class Classifier:
             "total_inferences":   self._total_inferences,
             "last_inference_ms":  round(self._last_inference_ms, 3),
             "model_path":         self._model_path,
+            "feature_schema_version": self._feature_schema_version,
+            "confidence_threshold": self._confidence_threshold,
             "inference_backend":  "asyncio.to_thread",  # v2 marker
         }
 
