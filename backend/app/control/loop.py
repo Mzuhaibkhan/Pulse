@@ -23,7 +23,6 @@ import logging
 from datetime import datetime, timezone
 from app.api.schemas import (
     MetricPayload,
-    PredictionState,
     ActionType,
     ActionResult,
     ActionEvent,
@@ -35,7 +34,6 @@ from app.storage.audit import audit_logger
 from app.control.registry import pipeline_registry
 from app.control.cooldown import cooldown_manager
 from app.control.executor import action_executor
-from app.config import settings
 
 logger = logging.getLogger("pulse.control.loop")
 
@@ -128,11 +126,7 @@ class ControlLoop:
             logger.error(f"[Stage 5] WebSocket broadcast failed: {e}")
 
         # ── Stage 6: Act on IMPENDING_CRASH predictions ──
-        if (
-            prediction
-            and prediction.state == PredictionState.IMPENDING_CRASH
-            and prediction.confidence >= settings.prediction_confidence_threshold
-        ):
+        if prediction and classifier.should_alert(prediction):
             try:
                 await self._handle_impending_crash(prediction, features)
             except Exception as e:
