@@ -22,6 +22,8 @@ Coverage areas:
 
 import pytest
 import asyncio
+from datetime import datetime, timezone
+
 import numpy as np
 from unittest.mock import MagicMock, patch
 
@@ -49,12 +51,13 @@ def make_features(
     raw_cpu:       float = 10.0,
     raw_memory_mb: float = 200.0,
     raw_memory_pct: float = 10.0,
+    timestamp: datetime | str = "2026-10-03T00:00:00Z",
 ) -> FeatureVector:
     return FeatureVector(
         pipeline_id=pipeline_id,
         container_id=container_id,
         container_name=container_name,
-        timestamp="2026-10-03T00:00:00Z",
+        timestamp=timestamp,
         cpu_1m_avg=cpu_1m_avg,
         cpu_5m_avg=cpu_5m_avg,
         mem_30s_delta=mem_30s_delta,
@@ -112,7 +115,24 @@ class TestClassifier:
         assert result.pipeline_id  == "prod"
         assert result.container_id == "db-1"
         assert result.container_name == "postgres"
+        assert result.timestamp == datetime(2026, 10, 3, tzinfo=timezone.utc)
         assert result.state_label == "HEALTHY"
+
+    def test_prediction_normalizes_string_timestamp(self):
+        clf = Classifier()
+        clf._model = make_mock_model(class_index=0)
+
+        result = clf.predict(make_features())
+
+        assert result.timestamp == datetime(2026, 10, 3, tzinfo=timezone.utc)
+
+    def test_prediction_preserves_datetime_timestamp(self):
+        clf = Classifier()
+        timestamp = datetime(2026, 10, 3, tzinfo=timezone.utc)
+
+        result = clf.predict(make_features(timestamp=timestamp))
+
+        assert result.timestamp is timestamp
 
     # ── HEALTHY prediction ────────────────────────────────────────────────────
 
