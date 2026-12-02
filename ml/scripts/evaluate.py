@@ -1,26 +1,33 @@
 """
 Pulse ML Pipeline — Model Evaluation & Reporting (Step 6)
 
-Generates a comprehensive evaluation package with 6 visualizations and a
-detailed text report. These artifacts are critical for project documentation.
+Generates a comprehensive evaluation package with 7 visualizations, a
+machine-readable metrics/gates file, and a detailed text report. Final test and
+shifted OOS runs are reported separately; no test rows enter CV or fitting.
 
-6 visualizations:
+7 visualizations:
   1. confusion_matrix.png         — Seaborn heatmap of predictions vs truth
   2. feature_importance.png       — Horizontal bar chart, most → least important
   3. confidence_distribution.png  — Per-class prediction confidence histograms
   4. roc_curves.png               — One-vs-Rest ROC with AUC per class
   5. learning_curve.png           — Train vs validation accuracy as data grows
   6. prediction_timeline.png      — Time-series: actual vs predicted labels
+  7. reliability.png               — Confidence vs observed accuracy
+
+Artifacts also include evaluation_metrics.json (all metrics + release gates).
 
 Usage:
     python scripts/evaluate.py
     python scripts/evaluate.py \\
-        --model  models/devops_rf_model.pkl \\
+        --model  models/selected_model.joblib \\
         --data   data/labeled/metrics_labeled.csv \\
+        --events-file data/raw/events.csv \\
         --output reports/
 """
 
 import argparse
+import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -40,11 +47,13 @@ from sklearn.metrics import (
     confusion_matrix,
     roc_curve,
 )
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import StratifiedGroupKFold, cross_val_score, learning_curve
 from sklearn.preprocessing import label_binarize
 
 if __package__:
     from .split_data import (
+        OOS,
         TEST,
         TRAIN,
         VALIDATION,
@@ -54,6 +63,7 @@ if __package__:
     )
 else:  # Support direct execution from ml/scripts/.
     from split_data import (  # noqa: E402
+        OOS,
         TEST,
         TRAIN,
         VALIDATION,
@@ -62,9 +72,45 @@ else:  # Support direct execution from ml/scripts/.
         verify_manifest_hash,
     )
 
+if __package__:
+    from .evaluation_metrics import (
+        class_probabilities,
+        event_metrics,
+        feature_parity_audit,
+        grouped_metrics,
+        label_scope_audit,
+        measure_artifact,
+        release_gates,
+        run_level_bootstrap,
+        split_isolation_audit,
+        summarize_predictions,
+        transient_episode_count,
+    )
+else:  # Support direct execution from ml/scripts/.
+    from evaluation_metrics import (  # noqa: E402
+        class_probabilities,
+        event_metrics,
+        feature_parity_audit,
+        grouped_metrics,
+        label_scope_audit,
+        measure_artifact,
+        release_gates,
+        run_level_bootstrap,
+        split_isolation_audit,
+        summarize_predictions,
+        transient_episode_count,
+    )
+
 # ── Feature/target columns are read from the model bundle at runtime. ──
 TARGET_COLUMN = "system_state"
 RUN_COLUMN = "run_id"
+EVENT_COLUMNS = (
+    "event_id", "run_id", "pipeline_id", "container_id", "instance_id",
+    "event_time", "event_type", "source",
+)
+BASELINE_FEATURES = [
+    "cpu_1m_avg", "cpu_5m_avg", "mem_30s_delta", "net_rx_1m_std", "cpu_mem_ratio",
+]
 
 LABEL_NAMES  = {0: "HEALTHY", 1: "TRANSIENT_SPIKE", 2: "IMPENDING_CRASH"}
 CLASS_COLORS = {0: "#a6e3a1", 1: "#f9e2af", 2: "#f38ba8"}  # green / yellow / red
@@ -94,6 +140,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output", type=str, default="reports/",
         help="Output directory for plots and report (default: reports/)"
+    )
+    parser.add_argument(
+        "--events-file", type=str, default="data/raw/events.csv",
+        help="Container-scoped events CSV used for event and label-scope metrics",
+    )
+    parser.add_argument(
+        "--parity-report", type=str, default=None,
+        help="JSON replay report with passed/all_finite/max_abs_error for the parity gate",
     )
     return parser.parse_args()
 
@@ -163,6 +217,43 @@ def load_evaluation_split(
 
     print(f"  Tune (train+val): {len(X_tune):,} | Test (held-out): {len(X_test):,}")
     return df, X_test, y_test, ts_test, X_tune, y_tune, g_tune
+
+
+def load_events(path: Path) -> pd.DataFrame:
+    """Load scoped events; a missing file leaves event gates unavailable."""
+    if not path.exists():
+        print(f"  [Events] Not found: {path} (event metrics will be unavailable)")
+        return pd.DataFrame(columns=EVENT_COLUMNS)
+    events = pd.read_csv(path)
+    missing = [column for column in EVENT_COLUMNS if column not in events.columns]
+    if missing:
+        raise ValueError(f"Event file {path} is missing required columns: {missing}")
+    events["event_time"] = pd.to_datetime(events["event_time"], utc=True, errors="raise")
+    return events
+
+
+def evaluate_baseline(tune_df: pd.DataFrame, test_df: pd.DataFrame) -> dict:
+    """Fit the corrected five-feature RF on train+val and test it once.
+
+    The baseline never sees test rows during fitting. This keeps the v2
+    improvement gate reproducible even though Part 5 persists only the winner.
+    """
+    missing = [column for column in BASELINE_FEATURES if column not in tune_df.columns or column not in test_df.columns]
+    if missing:
+        raise ValueError(f"Baseline evaluation requires v1 alias columns: {missing}")
+    baseline = RandomForestClassifier(
+        n_estimators=100, class_weight="balanced", random_state=42, n_jobs=-1
+    )
+    X_tune = tune_df[BASELINE_FEATURES].fillna(0.0).to_numpy(dtype=float)
+    X_test = test_df[BASELINE_FEATURES].fillna(0.0).to_numpy(dtype=float)
+    baseline.fit(X_tune, tune_df[TARGET_COLUMN].to_numpy(dtype=int))
+    proba, pred, alerts = class_probabilities(baseline, X_test)
+    return {
+        "features": BASELINE_FEATURES,
+        "metrics": summarize_predictions(
+            test_df, test_df[TARGET_COLUMN].to_numpy(dtype=int), proba, pred, alerts
+        ),
+    }
 
 
 def _extract_importances(model):
@@ -313,8 +404,8 @@ def plot_roc_curves(
     ax.set_ylabel("True Positive Rate",  fontsize=12)
     ax.set_title("ROC Curves — One-vs-Rest (Pulse ML Model)", fontsize=14, pad=15)
     ax.legend(loc="lower right", fontsize=10)
-    ax.set_xlim([-0.01, 1.01])
-    ax.set_ylim([-0.01, 1.02])
+    ax.set_xlim((-0.01, 1.01))
+    ax.set_ylim((-0.01, 1.02))
     plt.tight_layout()
     fig.savefig(path, dpi=FIGURE_DPI, bbox_inches="tight")
     plt.close(fig)
@@ -356,7 +447,7 @@ def plot_learning_curve(
     ax.set_ylabel("Accuracy",          fontsize=12)
     ax.set_title("Learning Curve — Pulse ML Model", fontsize=14, pad=15)
     ax.legend(fontsize=10)
-    ax.set_ylim([max(0, val_mean.min() - 0.05), 1.01])
+    ax.set_ylim((max(0.0, float(val_mean.min()) - 0.05), 1.01))
     ax.spines[["top", "right"]].set_visible(False)
     plt.tight_layout()
     fig.savefig(path, dpi=FIGURE_DPI, bbox_inches="tight")
@@ -412,6 +503,39 @@ def plot_prediction_timeline(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Plot 7: Reliability Diagram
+# ─────────────────────────────────────────────────────────────────────────────
+def plot_reliability(y_true: np.ndarray, proba: np.ndarray, path: Path) -> None:
+    """Confidence vs observed accuracy, with a perfect-calibration reference."""
+    confidence = np.max(proba, axis=1)
+    correct = (np.argmax(proba, axis=1) == y_true).astype(float)
+    edges = np.linspace(0.0, 1.0, 11)
+    centers, observed, counts = [], [], []
+    for low, high in zip(edges[:-1], edges[1:]):
+        mask = (confidence > low) & (confidence <= high)
+        if mask.any():
+            centers.append(confidence[mask].mean())
+            observed.append(correct[mask].mean())
+            counts.append(int(mask.sum()))
+
+    fig, ax = plt.subplots(figsize=(7, 6))
+    ax.plot([0, 1], [0, 1], "k--", linewidth=1, alpha=0.5, label="Perfect calibration")
+    ax.plot(centers, observed, "o-", color="#89b4fa", linewidth=2, label="Model")
+    for center, accuracy, count in zip(centers, observed, counts):
+        ax.annotate(str(count), (center, accuracy), xytext=(4, 4), textcoords="offset points", fontsize=8)
+    ax.set_xlabel("Mean predicted confidence")
+    ax.set_ylabel("Observed accuracy")
+    ax.set_title("Reliability Diagram — Pulse ML Model")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.legend()
+    plt.tight_layout()
+    fig.savefig(path, dpi=FIGURE_DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"  ✅ {path}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Text Report
 # ─────────────────────────────────────────────────────────────────────────────
 def write_text_report(
@@ -424,6 +548,9 @@ def write_text_report(
     y_pred: np.ndarray,
     accuracy: float,
     cv_scores: np.ndarray,
+    metrics: dict,
+    event_summary: dict,
+    gates: list,
     model_path: Path,
     data_path: Path,
     output_dir: Path,
@@ -458,6 +585,12 @@ def write_text_report(
 
         f.write(f"{'═'*W}\n  OVERALL METRICS\n{'═'*W}\n\n")
         f.write(f"  Accuracy:     {accuracy:.4f} ({accuracy*100:.2f}%)\n")
+        f.write(f"  Macro-F1:     {metrics['macro_f1']:.4f}\n")
+        f.write(f"  Balanced acc: {metrics['balanced_accuracy']:.4f}\n")
+        f.write(f"  Crash P/R:    {metrics['crash_precision']:.4f} / {metrics['crash_recall']:.4f}\n")
+        f.write(f"  Crash PR-AUC: {metrics['crash_pr_auc']}\n")
+        f.write(f"  Brier / ECE:  {metrics['brier']:.4f} / {metrics['ece']:.4f}\n")
+        f.write(f"  False alarms: {metrics['false_alarms_per_hour']:.4f} per container-hour (0.70 rule)\n")
         f.write(f"  CV Mean F1:   {cv_scores.mean():.4f} ± {cv_scores.std():.4f}\n")
         f.write(f"  CV F1 Scores: [{', '.join(f'{s:.4f}' for s in cv_scores)}]\n\n")
 
@@ -480,6 +613,21 @@ def write_text_report(
         f.write(f"  train_samples: {len(X_train):,}\n")
         f.write(f"  test_samples:  {len(X_test):,}\n\n")
 
+        f.write(f"{'═'*W}\n  EVENT METRICS\n{'═'*W}\n\n")
+        if event_summary.get("available"):
+            f.write(f"  Crash events:       {event_summary['n_events']}\n")
+            f.write(f"  Event recall:       {event_summary['event_recall']:.4f}\n")
+            f.write(f"  Alerts >=60s early: {event_summary['early_alert_fraction']:.4f}\n")
+            f.write(f"  Median lead time:   {event_summary['median_lead_seconds']} seconds\n\n")
+        else:
+            f.write(f"  Unavailable: {event_summary.get('reason', 'unknown')}\n\n")
+
+        f.write(f"{'═'*W}\n  SYNTHETIC RELEASE GATES\n{'═'*W}\n\n")
+        for gate in gates:
+            status = "PASS" if gate["passed"] else "FAIL"
+            f.write(f"  [{status}] {gate['name']}: value={gate['value']} threshold={gate['threshold']}\n")
+        f.write("\n")
+
         f.write(f"{'═'*W}\n  GENERATED ARTIFACTS\n{'═'*W}\n\n")
         for artifact in artifacts:
             f.write(f"  {artifact}\n")
@@ -492,11 +640,12 @@ def write_text_report(
 # ─────────────────────────────────────────────────────────────────────────────
 # Main
 # ─────────────────────────────────────────────────────────────────────────────
-def main():
+def main() -> int:
     args = parse_args()
     model_path    = Path(args.model)
     data_path     = Path(args.data)
     manifest_path = Path(args.manifest)
+    events_path   = Path(args.events_file)
     output_dir    = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -505,6 +654,7 @@ def main():
     print(f"║  Model:    {model_path}")
     print(f"║  Data:     {data_path}")
     print(f"║  Manifest: {manifest_path}")
+    print(f"║  Events:   {events_path}")
     print(f"║  Output:   {output_dir}")
     print("╚══════════════════════════════════════════════════╝\n")
 
@@ -515,74 +665,160 @@ def main():
 
     plt.style.use(STYLE)
 
-    # Load bundle + persisted run split (no 80/20 reconstruction).
-    model, feature_columns, _bundle = load_bundle(model_path)
-    _df, X_test, y_test, ts_test, X_tune, y_tune, g_tune = load_evaluation_split(
+    load_start = time.perf_counter()
+    model, feature_columns, bundle = load_bundle(model_path)
+    load_seconds = time.perf_counter() - load_start
+    df, X_test, y_test, ts_test, X_tune, y_tune, g_tune = load_evaluation_split(
         feature_columns, data_path, manifest_path
     )
-    y_pred = model.predict(X_test)
-    accuracy = accuracy_score(y_test, y_pred)
+    manifest = load_manifest(manifest_path)
+    assignments = cast("dict[str, str]", manifest["assignments"])
+    indices = split_row_index(df, assignments)
+    test_df = df.iloc[indices[TEST]].reset_index(drop=True)
+    tune_df = df.iloc[np.concatenate([indices[TRAIN], indices[VALIDATION]])].reset_index(drop=True)
+    oos_df = df.iloc[indices[OOS]].reset_index(drop=True)
+    events = load_events(events_path)
 
-    # Cross-validation on train+validation only, grouped by run (never test).
+    proba_test, pred_test, alerts_test = class_probabilities(model, X_test)
+    metrics = summarize_predictions(test_df, y_test, proba_test, pred_test, alerts_test)
+    artifact_metrics = measure_artifact(model, X_test, model_path, load_seconds)
+    baseline = evaluate_baseline(tune_df, test_df)
+
+    test_events = events.loc[events[RUN_COLUMN].isin(test_df[RUN_COLUMN].astype(str))].copy()
+    event_summary = event_metrics(test_df, test_events, alerts_test)
+    evaluation_df = pd.concat([test_df, oos_df], ignore_index=True)
+    evaluation_events = events.loc[events[RUN_COLUMN].isin(evaluation_df[RUN_COLUMN].astype(str))].copy()
+    label_audit = label_scope_audit(evaluation_df, evaluation_events)
+    crash_event_runs = set(test_events.loc[test_events["event_type"] == "crash", RUN_COLUMN].astype(str))
+    test_counts = {
+        "crash_events": int(event_summary.get("n_events", 0)),
+        "non_crash_runs": int(len(set(test_df[RUN_COLUMN].astype(str)) - crash_event_runs)),
+        "transient_episodes": transient_episode_count(test_df),
+    }
+
+    oos_metrics = None
+    oos_event_summary = None
+    oos_groups = []
+    if not oos_df.empty:
+        X_oos = oos_df[feature_columns].fillna(0.0).to_numpy(dtype=float)
+        y_oos = oos_df[TARGET_COLUMN].to_numpy(dtype=int)
+        proba_oos, pred_oos, alerts_oos = class_probabilities(model, X_oos)
+        oos_metrics = summarize_predictions(oos_df, y_oos, proba_oos, pred_oos, alerts_oos)
+        oos_groups = grouped_metrics(oos_df, y_oos, pred_oos, alerts_oos)
+        oos_events = events.loc[events[RUN_COLUMN].isin(oos_df[RUN_COLUMN].astype(str))].copy()
+        oos_event_summary = event_metrics(oos_df, oos_events, alerts_oos)
+
     print("\n  Running grouped 5-fold cross-validation on tuning splits...")
     splitter = StratifiedGroupKFold(n_splits=5)
+    folds = list(splitter.split(X_tune, y_tune, g_tune))
+    cv_folds = [(fit, val, g_tune) for fit, val in folds]
     cv_scores = cross_val_score(
-        model, X_tune, y_tune,
-        groups=g_tune,
-        cv=splitter.split(X_tune, y_tune, g_tune),
+        model, X_tune, y_tune, groups=g_tune, cv=folds,
         scoring="f1_weighted", n_jobs=-1,
     )
+    split_audit = split_isolation_audit(assignments, cv_folds)
+    parity_report = None
+    if args.parity_report:
+        parity_path = Path(args.parity_report)
+        if not parity_path.exists():
+            raise FileNotFoundError(f"Parity report not found: {parity_path}")
+        parity_report = json.loads(parity_path.read_text(encoding="utf-8"))
+    parity_audit = feature_parity_audit(parity_report)
+
+    bootstrap = run_level_bootstrap(
+        test_df, y_test, pred_test, alerts_test, proba_test
+    )
+    gates = release_gates(
+        metrics,
+        oos_metrics=oos_metrics,
+        baseline_macro_f1=baseline["metrics"]["macro_f1"],
+        selected_schema_version=int(bundle.get("feature_schema_version", 1)),
+        split_audit=split_audit,
+        parity_audit=parity_audit,
+        artifact_metrics=artifact_metrics,
+        test_counts=test_counts,
+        label_audit=label_audit,
+        event_summary=event_summary,
+        feature_values_finite=bool(np.isfinite(X_test).all() and np.isfinite(X_tune).all()),
+    )
+    all_passed = all(gate["passed"] for gate in gates)
 
     print("\n  Generating visualizations...\n")
-
     artifacts = []
-
-    # Plot 1
     p = output_dir / "confusion_matrix.png"
-    plot_confusion_matrix(y_test, y_pred, p)
+    plot_confusion_matrix(y_test, pred_test, p)
     artifacts.append(str(p))
 
-    # Plot 2 (skipped for models that expose no feature importances)
     p = output_dir / "feature_importance.png"
     if plot_feature_importance(model, feature_columns, p):
         artifacts.append(str(p))
 
-    # Plot 3
     p = output_dir / "confidence_distribution.png"
     plot_confidence_distribution(model, X_test, y_test, p)
     artifacts.append(str(p))
 
-    # Plot 4
     p = output_dir / "roc_curves.png"
     plot_roc_curves(model, X_test, y_test, p)
     artifacts.append(str(p))
 
-    # Plot 5 (learning curve runs on tuning data only)
     p = output_dir / "learning_curve.png"
     print("  Generating learning curve (slower — trains multiple models)...")
     plot_learning_curve(model, X_tune, y_tune, p)
     artifacts.append(str(p))
 
-    # Plot 6
     p = output_dir / "prediction_timeline.png"
-    plot_prediction_timeline(ts_test, y_test, y_pred, p)
+    plot_prediction_timeline(ts_test, y_test, pred_test, p)
     artifacts.append(str(p))
 
-    # Text report
+    p = output_dir / "reliability.png"
+    plot_reliability(y_test, proba_test, p)
+    artifacts.append(str(p))
+
+    metrics_path = output_dir / "evaluation_metrics.json"
+    metrics_payload = {
+        "dataset_hash": manifest["dataset_hash"],
+        "selected_candidate": bundle.get("selected_candidate"),
+        "feature_schema_version": bundle.get("feature_schema_version"),
+        "test": metrics,
+        "baseline_v1": baseline,
+        "oos": oos_metrics,
+        "events": event_summary,
+        "oos_events": oos_event_summary,
+        "test_counts": test_counts,
+        "label_scope_audit": label_audit,
+        "split_isolation": split_audit,
+        "feature_parity": parity_audit,
+        "run_level_bootstrap": bootstrap,
+        "segments": {"test": grouped_metrics(test_df, y_test, pred_test, alerts_test), "oos": oos_groups},
+        "artifact": artifact_metrics,
+        "gates": gates,
+        "all_gates_passed": all_passed,
+    }
+    metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
+    artifacts.append(str(metrics_path))
+    print(f"  ✅ {metrics_path}")
+
     p = output_dir / "evaluation_report.txt"
     write_text_report(
-        model, feature_columns, X_tune, X_test, y_tune, y_test, y_pred,
-        accuracy, cv_scores, model_path, data_path, output_dir,
-        artifacts + [str(p)],
+        model, feature_columns, X_tune, X_test, y_tune, y_test, pred_test,
+        accuracy_score(y_test, pred_test), cv_scores, metrics, event_summary, gates,
+        model_path, data_path, output_dir, artifacts + [str(p)],
     )
     artifacts.append(str(p))
 
     print(f"\n{'='*55}")
-    print("  ✅ Evaluation complete!")
-    print(f"     Accuracy: {accuracy:.4f} ({accuracy*100:.2f}%)")
-    print(f"     CV F1:    {cv_scores.mean():.4f} ± {cv_scores.std():.4f}")
-    print(f"     Artifacts: {len(artifacts)} files in {output_dir}")
+    print(f"  Macro-F1: {metrics['macro_f1']:.4f} | Crash R/P: {metrics['crash_recall']:.3f}/{metrics['crash_precision']:.3f}")
+    print(f"  Release gates: {sum(gate['passed'] for gate in gates)}/{len(gates)} passed")
+    for gate in gates:
+        if not gate["passed"]:
+            print(f"    FAIL {gate['name']}: {gate['value']} (required {gate['threshold']})")
+    print(f"  Artifacts: {len(artifacts)} files in {output_dir}")
     print(f"{'='*55}")
+    return 0 if all_passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 
 
 if __name__ == "__main__":
