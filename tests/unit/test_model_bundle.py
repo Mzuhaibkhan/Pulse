@@ -42,7 +42,7 @@ class StubModel:
         return np.asarray([self.probabilities], dtype=float)
 
 
-def make_features(**overrides: float) -> FeatureVector:
+def make_features(*, raw_pids: int = 0, **overrides: float) -> FeatureVector:
     values = {
         "cpu_1m_avg": 11.0,
         "cpu_5m_avg": 22.0,
@@ -61,6 +61,7 @@ def make_features(**overrides: float) -> FeatureVector:
         container_id="container-1",
         container_name="web-1",
         timestamp="2026-12-02T00:00:00Z",
+        raw_pids=raw_pids,
         **values,
     )
 
