@@ -32,6 +32,7 @@ import logging
 import math
 import time
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -213,12 +214,19 @@ class Classifier:
             and prediction.confidence >= self._confidence_threshold
         )
 
+    @staticmethod
+    def _prediction_timestamp(value: datetime | str) -> datetime:
+        """Normalize feature timestamps for the stricter prediction schema."""
+        if isinstance(value, datetime):
+            return value
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
     def _fallback(self, features: FeatureVector, confidence: float) -> PredictionResult:
         return PredictionResult(
             pipeline_id=features.pipeline_id,
             container_id=features.container_id,
             container_name=features.container_name,
-            timestamp=features.timestamp,
+            timestamp=self._prediction_timestamp(features.timestamp),
             state=PredictionState.HEALTHY,
             confidence=confidence,
             features=features,
@@ -280,7 +288,7 @@ class Classifier:
                 pipeline_id=features.pipeline_id,
                 container_id=features.container_id,
                 container_name=features.container_name,
-                timestamp=features.timestamp,
+                timestamp=self._prediction_timestamp(features.timestamp),
                 state=state,
                 confidence=round(confidence, 4),
                 features=features,
