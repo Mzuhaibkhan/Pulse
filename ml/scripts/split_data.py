@@ -75,7 +75,7 @@ def dataset_fingerprint(df: pd.DataFrame) -> str:
     SHA-256. Equal datasets always produce equal digests.
     """
     if df.empty:
-        return hashlib.sha256(b"").hexdigest()[:32]
+        return hashlib.sha256(b"").hexdigest()
 
     work = df.copy()
     for column in work.columns:
@@ -85,7 +85,7 @@ def dataset_fingerprint(df: pd.DataFrame) -> str:
             work[column] = work[column].astype(str)
     work = work.sort_values(list(work.columns), kind="mergesort").reset_index(drop=True)
     digest_stream = pd.util.hash_pandas_object(work, index=False).values.tobytes()
-    return hashlib.sha256(digest_stream).hexdigest()[:32]
+    return hashlib.sha256(digest_stream).hexdigest()
 
 
 def _family_of(row_scenario: object, run_id: str) -> str:
