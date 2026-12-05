@@ -19,12 +19,19 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pytest
+from sklearn.ensemble import RandomForestClassifier
 
 # sys.path is configured by the root conftest.py — backend/ is importable.
 from app.api.schemas import MetricData, MetricPayload, PredictionState
 from app.ingestion.feature_engine import FeatureEngine
 from app.ml.classifier import FEATURE_ORDER, Classifier
-from scripts.create_dummy_model import FEATURE_NAMES, build_model
+from app.ml.contracts import (
+    DEFAULT_CONFIDENCE_THRESHOLD,
+    FEATURE_ORDER as V2_FEATURE_ORDER,
+    FEATURE_SCHEMA_VERSION,
+    PREDICTION_HORIZON_SECONDS,
+)
+from scripts.create_dummy_model import FEATURE_NAMES, build_model, label_features
 
 
 @pytest.fixture(scope="module")
@@ -40,6 +47,28 @@ def _predict(model, vector):
 
 def test_feature_order_matches_classifier():
     assert FEATURE_NAMES == FEATURE_ORDER
+
+
+def test_v2_bundle_fixture_loads_canonical_contract():
+    """Released bundles use 17 features while the build-time dummy stays v1."""
+    rng = np.random.default_rng(42)
+    matrix = rng.uniform(0, 100, size=(200, len(V2_FEATURE_ORDER)))
+    labels = np.concatenate(([0, 1, 2], label_features(matrix[3:, :5])))
+    model = RandomForestClassifier(n_estimators=5, random_state=42).fit(matrix, labels)
+    classifier = Classifier()
+    classifier._load_bundle({
+        "model": model,
+        "feature_columns": list(V2_FEATURE_ORDER),
+        "feature_schema_version": FEATURE_SCHEMA_VERSION,
+        "classes": [0, 1, 2],
+        "prediction_horizon_seconds": PREDICTION_HORIZON_SECONDS,
+        "confidence_threshold": DEFAULT_CONFIDENCE_THRESHOLD,
+    })
+
+    assert classifier._feature_schema_version == FEATURE_SCHEMA_VERSION
+    assert classifier._feature_columns == tuple(V2_FEATURE_ORDER)
+    assert classifier._model_classes.tolist() == [0, 1, 2]
+    assert len(FEATURE_ORDER) == 5  # Legacy compatibility remains explicit.
 
 
 def test_classes_match_prediction_states(model):
