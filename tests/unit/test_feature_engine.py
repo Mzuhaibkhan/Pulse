@@ -22,6 +22,7 @@ Coverage areas:
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+import pandas as pd
 import pytest
 
 # sys.path is configured by the root conftest.py — no manual bootstrap needed.
@@ -29,6 +30,7 @@ import pytest
 from app.api.schemas import MetricData, MetricPayload
 from app.ingestion.feature_engine import GAP_SECONDS, WARMUP_SECONDS, FeatureEngine, NumpyRingBuffer
 from app.ml import feature_math
+from ml.scripts.feature_engineer import compute_all_features
 
 BASE_TS = datetime(2026, 10, 3, tzinfo=timezone.utc)
 INTERVAL = 3  # seconds between test samples
@@ -75,6 +77,17 @@ def make_payload(
             pids_current=pids,
         ),
     )
+
+
+def _raw_frame(payloads: list[MetricPayload]) -> pd.DataFrame:
+    rows = []
+    for payload in payloads:
+        row = payload.model_dump(exclude={"metrics"})
+        row.update(payload.metrics.model_dump())
+        rows.append(row)
+    frame = pd.DataFrame(rows)
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+    return frame
 
 
 def ingest_n(engine: FeatureEngine, n: int, interval: float = INTERVAL, **kwargs) -> list:
@@ -299,6 +312,31 @@ class TestFeatureEngine:
         fv = ingest_n(engine, WARMUP_SAMPLES + 2, cpu=cpu, mem=mem, mem_limit=mem_limit)[-1]
         util = mem / mem_limit * 100.0
         assert fv.cpu_mem_ratio == pytest.approx(cpu / util, rel=1e-3)
+
+    def test_offline_features_are_independent_of_future_rows(self):
+        payloads = [
+            make_payload(offset=i * INTERVAL, cpu=20.0 + i, mem=500.0 + i)
+            for i in range(WARMUP_SAMPLES + 12)
+        ]
+        full = compute_all_features(_raw_frame(payloads))
+        prefix = compute_all_features(_raw_frame(payloads[:WARMUP_SAMPLES + 3]))
+        columns = list(feature_math.FEATURE_NAMES)
+        np.testing.assert_allclose(
+            prefix[columns].to_numpy(),
+            full.iloc[: len(prefix)][columns].to_numpy(),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_offline_gap_segmentation_discards_prior_history(self):
+        payloads = [
+            make_payload(offset=i * INTERVAL, cpu=90.0)
+            for i in range(WARMUP_SAMPLES + 3)
+        ]
+        payloads.append(make_payload(offset=(WARMUP_SAMPLES + 3) * INTERVAL + 30, cpu=5.0))
+        featured = compute_all_features(_raw_frame(payloads))
+        # The first row after a reset starts with no history, never the prior 90% segment.
+        assert featured.iloc[-1]["cpu_1m_avg"] == pytest.approx(0.0)
 
     def test_get_stats_increments_total_computed(self):
         engine = FeatureEngine()
