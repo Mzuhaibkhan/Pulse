@@ -30,6 +30,12 @@ from unittest.mock import MagicMock, patch
 # sys.path is configured by the root conftest.py — no manual bootstrap needed.
 
 from app.ml.classifier import Classifier, FEATURE_ORDER
+from app.ml.contracts import (
+    DEFAULT_CONFIDENCE_THRESHOLD,
+    FEATURE_ORDER as V2_FEATURE_ORDER,
+    FEATURE_SCHEMA_VERSION,
+    PREDICTION_HORIZON_SECONDS,
+)
 from app.api.schemas import (
     FeatureVector,
     PredictionResult,
@@ -201,6 +207,44 @@ class TestClassifier:
         assert list(input_array[0]) == pytest.approx(expected)
 
     # ── Low confidence logging ────────────────────────────────────────────────
+
+    def test_v2_bundle_uses_exact_feature_order_and_canonical_class_mapping(self):
+        """A shuffled model class array must not change the public class mapping."""
+        model = make_mock_model(class_index=0, confidence=0.90)
+        model.classes_ = np.asarray([2, 0, 1])
+        model.predict_proba.return_value = np.array([[0.90, 0.05, 0.05]])
+        clf = Classifier()
+        clf._load_bundle({
+            "model": model,
+            "feature_columns": list(V2_FEATURE_ORDER),
+            "feature_schema_version": FEATURE_SCHEMA_VERSION,
+            "classes": [0, 1, 2],
+            "prediction_horizon_seconds": PREDICTION_HORIZON_SECONDS,
+            "confidence_threshold": DEFAULT_CONFIDENCE_THRESHOLD,
+        })
+
+        result = clf.predict(make_features())
+
+        assert result.state == PredictionState.IMPENDING_CRASH
+        assert result.confidence == pytest.approx(0.90)
+        assert clf.should_alert(result)
+        input_array = model.predict_proba.call_args.args[0]
+        assert input_array.shape == (1, len(V2_FEATURE_ORDER))
+        assert len(V2_FEATURE_ORDER) == 17
+
+    def test_v2_bundle_rejects_reordered_features(self):
+        clf = Classifier()
+        bundle = {
+            "model": make_mock_model(class_index=0),
+            "feature_columns": list(reversed(V2_FEATURE_ORDER)),
+            "feature_schema_version": FEATURE_SCHEMA_VERSION,
+            "classes": [0, 1, 2],
+            "prediction_horizon_seconds": PREDICTION_HORIZON_SECONDS,
+            "confidence_threshold": DEFAULT_CONFIDENCE_THRESHOLD,
+        }
+        with pytest.raises(ValueError, match="feature order"):
+            clf._load_bundle(bundle)
+        assert not clf.is_loaded()
 
     def test_low_confidence_does_not_crash(self):
         """Low confidence prediction must still return a valid result (no exception)."""
