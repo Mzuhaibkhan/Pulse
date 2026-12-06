@@ -15,22 +15,24 @@ SECURITY:
 
 Supported actions:
   - RESTART:    docker restart <container_id>
-  - SCALE_UP:   (future scope — Docker Swarm / Compose scale)
-  - SCALE_DOWN: (future scope)
+  - SCALE_UP:   NOT supported — raises ValueError (future scope)
+  - SCALE_DOWN: NOT supported — raises ValueError (future scope)
+    An unsupported action must never be mapped onto a different command:
+    a scale-down silently running `docker stop` would leave the container
+    down with no record of why.
 """
 
 import asyncio
 import re
 import logging
 from typing import Tuple
-from app.api.schemas import ActionType, PipelineConfig
+from app.api.schemas import ActionType, PipelineConfig, PIPELINE_ID_PATTERN
 from app.config import settings
 
 logger = logging.getLogger("pulse.control.executor")
 
 # Validation patterns
 CONTAINER_ID_PATTERN = re.compile(r"^[a-f0-9]{12,64}$")
-PIPELINE_ID_PATTERN  = re.compile(r"^[a-zA-Z0-9._-]+$")
 LOCAL_HOSTS          = ("localhost", "127.0.0.1")
 
 
@@ -50,7 +52,7 @@ class ActionExecutor:
         return bool(CONTAINER_ID_PATTERN.match(container_id))
 
     def _validate_pipeline_id(self, pipeline_id: str) -> bool:
-        """Validate pipeline_id contains only safe characters.
+        """Validate pipeline_id against the shared registry pattern.
 
         Allows: alphanumeric, dash, underscore, dot.
         """
@@ -73,12 +75,15 @@ class ActionExecutor:
           - Remote pipeline: tcp://<host>:<port>.
 
         Args:
-            action_type:  The remediation action to execute.
+            action_type:  The remediation action to execute (RESTART only).
             container_id: The target container's Docker ID.
             config:       Pipeline config with Docker host/socket info.
 
         Returns:
             List of command arguments for subprocess.run().
+
+        Raises:
+            ValueError: For any action other than RESTART.
         """
         # Determine Docker host flag
         if config.host in LOCAL_HOSTS:
@@ -93,13 +98,9 @@ class ActionExecutor:
 
         if action_type == ActionType.RESTART:
             return ["docker"] + host_flag + ["restart", container_id]
-        elif action_type == ActionType.SCALE_UP:
-            # Future scope: Docker Compose/Swarm scale-up
-            return ["docker"] + host_flag + ["restart", container_id]
-        elif action_type == ActionType.SCALE_DOWN:
-            # Future scope: Docker Compose/Swarm scale-down
-            return ["docker"] + host_flag + ["stop", container_id]
         else:
+            # SCALE_UP / SCALE_DOWN are not implemented. Refuse rather than
+            # run a look-alike command the caller did not ask for.
             raise ValueError(f"Unsupported action type: {action_type}")
 
     async def execute(
@@ -118,7 +119,8 @@ class ActionExecutor:
           5. Return (success: bool, message: str)
 
         Args:
-            action_type:  The action to perform (RESTART, SCALE_UP, SCALE_DOWN).
+            action_type:  The action to perform. Only RESTART is supported;
+                          SCALE_UP / SCALE_DOWN fail validation.
             container_id: The Docker container ID to act upon.
             config:       Pipeline config with Docker host routing info.
 
@@ -190,9 +192,11 @@ class ActionExecutor:
                 f"{container_id[:12]} (pipeline={config.pipeline_id})"
             )
             logger.error(msg)
-            # Kill the hanging process
+            # Kill the hanging process and reap it, otherwise it lingers
+            # as a zombie until the backend exits.
             try:
                 process.kill()
+                await process.wait()
             except Exception:
                 pass
             return (False, msg)
