@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     cooldown_ttl_seconds: int = 300
     # Seconds after a remediation before the same (pipeline, container)
     # pair can be acted on again. Prevents catastrophic restart loops.
+    telemetry_staleness_seconds: int = 60
+    # Remediation is skipped for payloads older than this. Redis Streams
+    # redeliver unacknowledged messages, so a replayed burst must never
+    # restart a container for a crash that is already in the past.
     docker_host: Optional[str] = None
     # Docker Engine endpoint for pipelines on THIS host (registry host
     # localhost/127.0.0.1), e.g. tcp://docker-socket-proxy:2375 in the Docker
