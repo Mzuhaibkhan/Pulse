@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from enum import IntEnum, Enum
+import re
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -202,6 +203,11 @@ class ActionEvent(BaseModel):
 # constraint (Phase 3), this keeps the API from surfacing it as a 500.
 PLAINTEXT_DOCKER_API_PORT = 2375
 DEFAULT_DOCKER_TLS_PORT   = 2376
+
+# A pipeline_id reaches Docker CLI arguments, Redis stream keys and SQL bind
+# parameters. Restricting it to this character set keeps each of those
+# paths injection-safe; the executor validates against the same pattern.
+PIPELINE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
 
 
 class PipelineConfig(BaseModel):
