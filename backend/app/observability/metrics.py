@@ -24,6 +24,7 @@ GAUGES (current point-in-time values):
   pulse_feature_buffer_size{pipeline_id, container_id}  — Ring buffer fill level per container
   pulse_websocket_connections                           — Active WS dashboard connections
   pulse_db_buffer_pending                               — Rows waiting in the flush buffer
+  pulse_circuit_breaker_state{component}                — DB write circuit state (0/1/2)
 
 HISTOGRAMS (latency distribution with buckets):
   pulse_metric_processing_seconds    — End-to-end time from Redis receive → WS broadcast
@@ -109,6 +110,13 @@ db_buffer_pending = Gauge(
     registry=PULSE_REGISTRY,
 )
 
+circuit_breaker_state = Gauge(
+    "pulse_circuit_breaker_state",
+    "Database write circuit breaker state: 0=CLOSED, 1=OPEN, 2=HALF_OPEN.",
+    labelnames=["component"],
+    registry=PULSE_REGISTRY,
+)
+
 # ── Histograms ─────────────────────────────────────────────────────────────────
 # Buckets chosen to cover expected ranges with good resolution.
 # Default prometheus_client buckets: .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10
@@ -172,6 +180,9 @@ def update_gauges(
     buffer_status: dict[str, int],
     ws_connection_count: int,
     db_pending: int,
+    *,
+    circuit_state_code: int,
+    circuit_component: str = "timescale",
 ) -> None:
     """Refresh point-in-time Gauge values.
 
@@ -179,10 +190,12 @@ def update_gauges(
     or via a background task. Gauges do not auto-update like counters.
 
     Args:
-        buffer_status:      Dict of "pipeline_id:container_id" → fill level
-                            (from FeatureEngine.get_buffer_status()).
+        buffer_status:       Dict of "pipeline_id:container_id" → fill level
+                             (from FeatureEngine.get_buffer_status()).
         ws_connection_count: Number of active WebSocket connections.
-        db_pending:         Number of rows in the write buffer.
+        db_pending:          Number of rows in the write buffer.
+        circuit_state_code:  DB write circuit breaker state (0, 1 or 2).
+        circuit_component:   Circuit breaker label value.
     """
     for key, fill_level in buffer_status.items():
         parts = key.split(":", 1)
@@ -195,3 +208,4 @@ def update_gauges(
 
     websocket_connections.set(ws_connection_count)
     db_buffer_pending.set(db_pending)
+    circuit_breaker_state.labels(component=circuit_component).set(circuit_state_code)
