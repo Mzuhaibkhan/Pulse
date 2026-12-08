@@ -15,7 +15,12 @@ on a database query for pipeline lookups.
 from typing import Optional, List, Dict
 from sqlalchemy import text
 from app.storage.database import db
-from app.api.schemas import PipelineConfig, PipelineCreateRequest
+from app.api.schemas import (
+    DEFAULT_DOCKER_TLS_PORT,
+    PIPELINE_ID_PATTERN,
+    PipelineConfig,
+    PipelineCreateRequest,
+)
 from app.config import settings
 import logging
 
@@ -116,6 +121,54 @@ class PipelineRegistry:
     def lookup(self, pipeline_id: str) -> Optional[PipelineConfig]:
         """O(1) in-memory lookup — no database query."""
         return self._registry.get(pipeline_id)
+
+    async def ensure_registered(self, pipeline_id: str) -> bool:
+        """Auto-register a pipeline the first time it is seen.
+
+        Called by the subscriber when a metric or a telemetry stream arrives for
+        a pipeline that is not in the registry. Gated by
+        settings.auto_register_pipelines; the id is validated before it reaches
+        a SQL bind parameter or a Docker CLI argument.
+
+        Args:
+            pipeline_id: The pipeline identifier taken from the payload or
+                        stream key.
+
+        Returns:
+            True  — the pipeline is (now) registered.
+            False — auto-registration is disabled, the id is invalid, or the
+                    database write failed. Telemetry for it is still stored.
+        """
+        if pipeline_id in self._registry:
+            return True
+        if not settings.auto_register_pipelines:
+            return False
+        if not PIPELINE_ID_PATTERN.match(pipeline_id):
+            logger.warning(
+                f"Refusing to auto-register pipeline with invalid id: {pipeline_id!r}"
+            )
+            return False
+
+        try:
+            await self.register(
+                PipelineCreateRequest(
+                    pipeline_id=pipeline_id,
+                    display_name=f"Pipeline {pipeline_id}",
+                    environment=(
+                        "testing"
+                        if ("test" in pipeline_id or "e2e" in pipeline_id)
+                        else "production"
+                    ),
+                    host="localhost",
+                    port=DEFAULT_DOCKER_TLS_PORT,
+                    socket_path="/var/run/docker.sock",
+                )
+            )
+            logger.info(f"Auto-registered pipeline in registry: {pipeline_id}")
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to auto-register pipeline {pipeline_id}: {e}")
+            return False
 
     def list_all(self) -> List[PipelineConfig]:
         """Return all registered (active) pipelines."""
