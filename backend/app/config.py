@@ -108,6 +108,23 @@ class Settings(BaseSettings):
     # Samples required before computing rolling-window features.
     # 12 samples × 3 seconds = 36-second warm-up period.
 
+    # ── Ingestion ──
+    processing_queue_size: int = 1000
+    # Max metrics waiting per processing shard. A full shard stops the
+    # subscriber reading until space frees (backpressure); Redis Streams
+    # buffer the rest.
+    processing_workers: int = 4
+    # Number of processing shards. Each (pipeline, container) is pinned to
+    # one shard, so a container's metrics are still handled in order.
+    telemetry_bootstrap_streams: List[str] = ["dev-local", "prod-payments"]
+    # Streams whose consumer group is created on connect, before the first
+    # agent message arrives. Pipeline ids, without the pulse:telemetry: prefix.
+    stream_scan_interval_sec: int = 30
+    # How often the subscriber scans Redis for streams from new pipelines.
+    auto_register_pipelines: bool = True
+    # Register a pipeline in the registry on its first metric or stream.
+    # Disable to require POST /api/pipelines before any remediation.
+
     # ── Batch Insert ──
     batch_insert_size: int = 10
     # Accumulate up to this many raw_metrics rows before flushing to DB.
