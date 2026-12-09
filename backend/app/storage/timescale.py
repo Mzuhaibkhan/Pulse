@@ -20,16 +20,53 @@ BATCH INSERT STRATEGY:
 """
 
 import asyncio
+import time
 from datetime import datetime, timezone
-from typing import List, Dict, Optional
+from typing import Any, List, Dict, Optional
 from sqlalchemy import text
 from app.storage.database import db
 from app.storage.circuit_breaker import db_circuit_breaker   # Phase 5.2
 from app.api.schemas import MetricPayload, FeatureVector, PredictionResult
 from app.config import settings
+from app.observability.metrics import (
+    db_batch_flush_seconds,
+    db_batch_inserts_total,
+    db_batch_rows_total,
+)
 import logging
 
 logger = logging.getLogger("pulse.storage.timescale")
+
+_RAW_INSERT_SQL = text("""
+    INSERT INTO raw_metrics
+        (time, pipeline_id, container_id, container_name,
+         cpu_usage_pct, memory_usage_mb, memory_limit_mb, memory_usage_pct,
+         disk_read_bytes, disk_write_bytes,
+         network_rx_bytes, network_tx_bytes,
+         tcp_connections, packet_drops, pids_current,
+         agent_version, host_hostname, collection_duration_ms)
+    VALUES
+        (:time, :pipeline_id, :container_id, :container_name,
+         :cpu, :mem, :mem_limit, :mem_pct,
+         :disk_r, :disk_w, :net_rx, :net_tx,
+         :tcp, :drops, :pids,
+         :agent_ver, :hostname, :collect_ms)
+""")
+
+_PROCESSED_INSERT_SQL = text("""
+    INSERT INTO processed_features
+        (time, pipeline_id, container_id, container_name,
+         cpu_1m_avg, cpu_5m_avg, mem_30s_delta,
+         net_rx_1m_std, cpu_mem_ratio,
+         prediction, confidence,
+         raw_cpu, raw_memory_mb, raw_memory_pct, raw_pids)
+    VALUES
+        (:time, :pipeline_id, :container_id, :container_name,
+         :cpu_1m, :cpu_5m, :mem_delta,
+         :net_std, :cpu_mem,
+         :pred, :conf,
+         :raw_cpu, :raw_mem, :raw_mem_pct, :raw_pids)
+""")
 
 
 def _parse_timestamp(ts: datetime | str) -> datetime:
@@ -49,8 +86,9 @@ class TimescaleWriter:
     """Writes metric data to TimescaleDB hypertables."""
 
     def __init__(self):
-        # Batch insert buffer for raw_metrics rows
+        # Batch insert buffers for raw_metrics and processed_features rows
         self._raw_buffer: List[Dict] = []
+        self._processed_buffer: List[Dict] = []
         self._flush_lock = asyncio.Lock()
         self._flush_task: Optional[asyncio.Task] = None
         self._total_inserted: int = 0
@@ -66,6 +104,8 @@ class TimescaleWriter:
         every BATCH_INSERT_FLUSH_INTERVAL_SEC seconds even if the
         buffer hasn't reached BATCH_INSERT_SIZE.
         """
+        if self._flush_task is not None and not self._flush_task.done():
+            return
         self._flush_task = asyncio.create_task(self._periodic_flush())
         logger.info(
             f"Batch insert timer started: "
@@ -78,13 +118,14 @@ class TimescaleWriter:
 
         Called during FastAPI lifespan shutdown to prevent data loss.
         """
-        if self._flush_task:
+        if self._flush_task is not None:
             self._flush_task.cancel()
             try:
                 await self._flush_task
             except asyncio.CancelledError:
                 pass
-        # Final flush — drain whatever is left in the buffer
+            self._flush_task = None
+        # Final flush — drain whatever is left in the buffers
         await self._flush_buffer()
         logger.info(
             f"Batch insert timer stopped. "
@@ -96,7 +137,10 @@ class TimescaleWriter:
         """Background coroutine — flushes the buffer on a fixed timer."""
         while True:
             await asyncio.sleep(settings.batch_insert_flush_interval_sec)
-            await self._flush_buffer()
+            try:
+                await self._flush_buffer()
+            except Exception as e:
+                logger.error(f"Periodic batch flush failed: {e}")
 
     # ── Write API ──────────────────────────────────────────────────
 
@@ -138,47 +182,26 @@ class TimescaleWriter:
     async def insert_processed_features(
         self, features: FeatureVector, prediction: PredictionResult
     ) -> None:
-        """Insert engineered features + prediction result into processed_features.
-
-        NOT batched — lower volume than raw metrics, and the prediction
-        result is needed immediately for the control loop decision.
-        """
-        query = text("""
-            INSERT INTO processed_features
-                (time, pipeline_id, container_id, container_name,
-                 cpu_1m_avg, cpu_5m_avg, mem_30s_delta,
-                 net_rx_1m_std, cpu_mem_ratio,
-                 prediction, confidence,
-                 raw_cpu, raw_memory_mb, raw_memory_pct, raw_pids)
-            VALUES
-                (:time, :pipeline_id, :container_id, :container_name,
-                 :cpu_1m, :cpu_5m, :mem_delta,
-                 :net_std, :cpu_mem,
-                 :pred, :conf,
-                 :raw_cpu, :raw_mem, :raw_mem_pct, :raw_pids)
-        """)
-        try:
-            async with db.get_session() as session:
-                await session.execute(query, {
-                    "time":         _parse_timestamp(features.timestamp),
-                    "pipeline_id":  features.pipeline_id,
-                    "container_id": features.container_id,
-                    "container_name": features.container_name,
-                    "cpu_1m":       features.cpu_1m_avg,
-                    "cpu_5m":       features.cpu_5m_avg,
-                    "mem_delta":    features.mem_30s_delta,
-                    "net_std":      features.net_rx_1m_std,
-                    "cpu_mem":      features.cpu_mem_ratio,
-                    "pred":         prediction.state,
-                    "conf":         prediction.confidence,
-                    "raw_cpu":      features.raw_cpu,
-                    "raw_mem":      features.raw_memory_mb,
-                    "raw_mem_pct":  features.raw_memory_pct,
-                    "raw_pids":     features.raw_pids,
-                })
-                await session.commit()
-        except Exception as e:
-            logger.error(f"Failed to insert processed features: {e}")
+        """Queue engineered features + prediction result for the next batch flush."""
+        row = {
+            "time":           _parse_timestamp(features.timestamp),
+            "pipeline_id":    features.pipeline_id,
+            "container_id":   features.container_id,
+            "container_name": features.container_name,
+            "cpu_1m":         features.cpu_1m_avg,
+            "cpu_5m":         features.cpu_5m_avg,
+            "mem_delta":      features.mem_30s_delta,
+            "net_std":        features.net_rx_1m_std,
+            "cpu_mem":        features.cpu_mem_ratio,
+            "pred":           int(prediction.state),
+            "conf":           prediction.confidence,
+            "raw_cpu":        features.raw_cpu,
+            "raw_mem":        features.raw_memory_mb,
+            "raw_mem_pct":    features.raw_memory_pct,
+            "raw_pids":       features.raw_pids,
+        }
+        async with self._flush_lock:
+            self._processed_buffer.append(row)
 
     # ── Query API ──────────────────────────────────────────────────
 
@@ -246,12 +269,13 @@ class TimescaleWriter:
     def get_stats(self) -> Dict:
         """Return batch insert statistics for health monitoring."""
         return {
-            "total_inserted":  self._total_inserted,
-            "total_batches":   self._total_batches,
-            "total_dropped":   self._total_dropped,   # Phase 5.2
-            "buffer_size":     len(self._raw_buffer),
-            "insert_backend":  "executemany",          # v2 marker (Phase 2.1)
-            "circuit_breaker": db_circuit_breaker.get_stats(),  # Phase 5.2
+            "total_inserted":        self._total_inserted,
+            "total_batches":         self._total_batches,
+            "total_dropped":         self._total_dropped,   # Phase 5.2
+            "buffer_size":           len(self._raw_buffer),
+            "processed_buffer_size": len(self._processed_buffer),
+            "insert_backend":        "executemany",          # v2 marker (Phase 2.1)
+            "circuit_breaker":       db_circuit_breaker.get_stats(),  # Phase 5.2
         }
 
     async def query_metrics_aggregate(
@@ -292,7 +316,7 @@ class TimescaleWriter:
             FROM {view}
             WHERE pipeline_id  = :pipeline_id
               AND container_id  = :container_id
-              AND bucket        >= NOW() - INTERVAL ':hours hours'
+              AND bucket        >= NOW() - make_interval(hours => :hours)
             ORDER BY bucket ASC
         """)
 
@@ -316,104 +340,88 @@ class TimescaleWriter:
             await self._flush_buffer_locked()
 
     async def _flush_buffer_locked(self) -> None:
-        """Execute a parameterised batch INSERT for all buffered rows.
+        """Execute parameterised batch INSERTs for raw and processed buffers.
 
         MUST be called with self._flush_lock held.
 
-        UPGRADE (Phase 2.1 — Project Afterburner):
-          BEFORE: Dynamic SQL string concatenation per flush — O(batch_size)
-                  string ops building `VALUES (:time_0,...), (:time_1,...)`.
-          AFTER:  Single static INSERT template + list of row dicts passed to
-                  session.execute() — SQLAlchemy uses executemany() under the
-                  hood, which asyncpg pipelines as a single prepared statement
-                  round-trip to PostgreSQL.
-          Impact: Eliminates string concat overhead. DB sees one prepared-stmt
-                  executemany per batch regardless of batch size. At 100
-                  containers, this avoids building a 100-clause VALUES string
-                  every second.
-
-        Row dict keys (must match buffer_raw_metric() key names):
-          time, pipeline_id, container_id, container_name,
-          cpu, mem, mem_limit, mem_pct,
-          disk_r, disk_w, net_rx, net_tx,
-          tcp, drops, pids, agent_ver, hostname, collect_ms
-
-        On DB error: rows are put back at the front of the buffer for retry
-        on the next flush cycle. Buffer is trimmed to 5× BATCH_SIZE to prevent
-        unbounded growth during sustained failures (Phase 5.2 circuit breaker
-        will replace this with a hard backpressure gate).
+        Each non-empty buffer is flushed with its own static INSERT template via
+        executemany() in its own try/except, sharing circuit-breaker accounting,
+        re-queueing on failure, and the 5x buffer cap.
         """
-        if not self._raw_buffer:
+        if not self._raw_buffer and not self._processed_buffer:
             return
 
-        # ── Phase 5.2: Circuit breaker gate ───────────────────────────────────
-        # If the circuit is OPEN (DB has been failing for recovery_timeout secs),
-        # drop the rows immediately instead of re-queuing them to the buffer.
-        # This prevents the buffer from growing unboundedly during DB outages.
+        await self._flush_batch(self._raw_buffer, _RAW_INSERT_SQL, "raw_metrics")
+        await self._flush_batch(
+            self._processed_buffer, _PROCESSED_INSERT_SQL, "processed_features"
+        )
+
+    async def _flush_batch(
+        self,
+        buffer: List[Dict],
+        query: Any,
+        table_name: str,
+    ) -> None:
+        """Flush one buffer via executemany under the circuit breaker."""
+        if not buffer:
+            return
+
+        # If the circuit is OPEN, drop rows immediately rather than letting the
+        # buffer grow unboundedly during a sustained DB outage.
         if db_circuit_breaker.is_open:
-            dropped = len(self._raw_buffer)
+            dropped = len(buffer)
             self._total_dropped += dropped
-            self._raw_buffer.clear()
+            buffer.clear()
             logger.warning(
-                f"CircuitBreaker OPEN — dropped {dropped} rows from buffer. "
+                f"CircuitBreaker OPEN — dropped {dropped} {table_name} rows from buffer. "
                 f"Total dropped: {self._total_dropped}"
             )
             return
 
-        rows = list(self._raw_buffer)
-        self._raw_buffer.clear()
-
-        # ── Single static INSERT statement ─────────────────────────────────
-        query = text("""
-            INSERT INTO raw_metrics
-                (time, pipeline_id, container_id, container_name,
-                 cpu_usage_pct, memory_usage_mb, memory_limit_mb, memory_usage_pct,
-                 disk_read_bytes, disk_write_bytes,
-                 network_rx_bytes, network_tx_bytes,
-                 tcp_connections, packet_drops, pids_current,
-                 agent_version, host_hostname, collection_duration_ms)
-            VALUES
-                (:time, :pipeline_id, :container_id, :container_name,
-                 :cpu, :mem, :mem_limit, :mem_pct,
-                 :disk_r, :disk_w, :net_rx, :net_tx,
-                 :tcp, :drops, :pids,
-                 :agent_ver, :hostname, :collect_ms)
-        """)
+        rows = list(buffer)
+        buffer.clear()
+        started = time.perf_counter()
 
         try:
             async with db.get_session() as session:
                 await session.execute(query, rows)
                 await session.commit()
 
+            db_batch_inserts_total.inc()
+            db_batch_rows_total.inc(len(rows))
             self._total_inserted += len(rows)
             self._total_batches += 1
             db_circuit_breaker.record_success()   # Phase 5.2: reset failure counter
 
             logger.debug(
-                f"Batch insert: {len(rows)} rows flushed "
+                f"Batch insert ({table_name}): {len(rows)} rows flushed "
                 f"(total: {self._total_inserted})"
             )
 
         except Exception as e:
             db_circuit_breaker.record_failure()   # Phase 5.2: may trip circuit to OPEN
-            logger.error(f"Batch insert failed: {e}")
+            logger.error(f"Batch insert ({table_name}) failed: {e}")
 
             if db_circuit_breaker.is_open:
                 # Circuit just tripped — drop rows rather than re-queue
                 self._total_dropped += len(rows)
                 logger.warning(
-                    f"Circuit tripped OPEN after failure — discarding {len(rows)} rows "
-                    f"(total_dropped={self._total_dropped})"
+                    f"Circuit tripped OPEN after failure — discarding {len(rows)} "
+                    f"{table_name} rows (total_dropped={self._total_dropped})"
                 )
             else:
                 # Circuit still CLOSED (below threshold) — re-queue for retry
-                self._raw_buffer = rows + self._raw_buffer
+                buffer[:] = rows + buffer
                 max_size = settings.batch_insert_size * 5
-                if len(self._raw_buffer) > max_size:
-                    dropped = len(self._raw_buffer) - max_size
-                    self._raw_buffer = self._raw_buffer[-max_size:]
+                if len(buffer) > max_size:
+                    dropped = len(buffer) - max_size
+                    del buffer[:dropped]
                     self._total_dropped += dropped
-                    logger.warning(f"Buffer overflow: dropped {dropped} oldest rows")
+                    logger.warning(
+                        f"Buffer overflow ({table_name}): dropped {dropped} oldest rows"
+                    )
+        finally:
+            db_batch_flush_seconds.observe(time.perf_counter() - started)
 
 
 # Singleton instance
