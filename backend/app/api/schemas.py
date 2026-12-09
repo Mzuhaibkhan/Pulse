@@ -12,7 +12,7 @@ All data transfer objects for:
 """
 
 from pydantic import BaseModel, Field, field_validator
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 from datetime import datetime
 from enum import IntEnum, Enum
 import re
@@ -249,62 +249,3 @@ class PipelineCreateRequest(BaseModel):
                 f"plaintext API; use the TLS port {DEFAULT_DOCKER_TLS_PORT}"
             )
         return value
-
-
-class PipelineListResponse(BaseModel):
-    """Response for GET /api/pipelines"""
-    pipelines: List[PipelineConfig]
-    total:     int
-
-
-# ═══════════════════════════════════════════════════════════════════
-# WebSocket Messages
-# ═══════════════════════════════════════════════════════════════════
-
-class WSMessage(BaseModel):
-    """Envelope for all WebSocket pushes.
-
-    All three message types follow this structure:
-      { "type": "metric|prediction|action", "data": {...}, "timestamp": "..." }
-    """
-    type:      str                  # "metric" | "prediction" | "action"
-    data:      Dict[str, Any]
-    timestamp: datetime
-
-
-# ═══════════════════════════════════════════════════════════════════
-# REST API — Pagination & Fleet Status
-# ═══════════════════════════════════════════════════════════════════
-
-class PaginatedResponse(BaseModel):
-    """Generic paginated response wrapper."""
-    items:  List[Dict[str, Any]]
-    total:  int
-    limit:  int
-    offset: int
-
-
-class FleetStatus(BaseModel):
-    """Fleet-wide status summary for the dashboard."""
-    total_pipelines:           int
-    active_pipelines:          int
-    total_containers_tracked:  int
-    active_cooldowns:          int
-    predictions_last_minute:   Dict[str, int]  # {"HEALTHY": N, "TRANSIENT": N, "CRASH": N}
-    websocket_connections:     int
-
-
-class ComponentHealth(BaseModel):
-    """Health status of a single system component."""
-    name:       str
-    status:     str                             # "healthy" | "degraded" | "unavailable"
-    message:    str = ""
-    latency_ms: Optional[float] = None
-
-
-class SystemHealth(BaseModel):
-    """Full system health report."""
-    status:          str                        # "healthy" | "degraded" | "unavailable"
-    version:         str
-    uptime_seconds:  float
-    components:      List[ComponentHealth]
