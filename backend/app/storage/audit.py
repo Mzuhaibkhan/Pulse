@@ -146,9 +146,9 @@ class AuditLogger:
         base = """
             SELECT result, COUNT(*) as count
             FROM action_log
-            WHERE time > NOW() - INTERVAL :interval
+            WHERE time > NOW() - make_interval(hours => :hours)
         """
-        params: Dict = {"interval": f"{hours} hours"}
+        params: Dict[str, Any] = {"hours": hours}
 
         if pipeline_id:
             base += " AND pipeline_id = :pipeline_id"
