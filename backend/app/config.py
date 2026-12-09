@@ -48,6 +48,9 @@ INSECURE_DB_PASSWORDS = frozenset(
 # real AUTH password would only ever produce a confusing WRONGPASS error.
 PLACEHOLDER_SECRET = "__SET_ME__"
 
+# Reported by /api/health and OpenAPI metadata.
+APP_VERSION = "2.1.0"
+
 
 class Settings(BaseSettings):
     """Application-wide configuration. All values can be overridden via env vars."""
@@ -101,6 +104,9 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "info"
     cors_origins: List[str] = ["http://localhost:3000"]
+    max_websocket_connections: int = 50
+    # Cap concurrent dashboard WebSocket clients; extra handshakes close
+    # with 1013 (Try Again Later) so slow fan-outs cannot exhaust memory.
 
     # ── Feature Engineering ──
     poll_interval_sec: int = 3
