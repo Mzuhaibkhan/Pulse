@@ -202,6 +202,16 @@ class DeadLetterQueue:
             "total_written": self._total_written,
         }
 
+    async def health_check(self) -> bool:
+        """Ping Redis to verify the dead-letter connection is alive."""
+        try:
+            if self.redis:
+                await self.redis.ping()
+                return True
+            return False
+        except Exception:
+            return False
+
 
 # Singleton instance — imported by subscriber.py and routes.py
 dead_letter_queue = DeadLetterQueue()
