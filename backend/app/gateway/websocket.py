@@ -27,11 +27,17 @@ UPGRADES (Phase 1.2 + 1.4 — Project Afterburner):
 """
 
 import asyncio
+import time
 import orjson
 from fastapi import WebSocket
 from typing import Set, Dict, Any
 import logging
 from app.api.schemas import MetricPayload, PredictionResult, ActionEvent
+from app.config import settings
+from app.observability.metrics import (
+    websocket_broadcast_seconds,
+    websocket_messages_sent_total,
+)
 
 logger = logging.getLogger("pulse.gateway.websocket")
 
@@ -51,13 +57,27 @@ class WebSocketManager:
         self._total_messages_sent:  int = 0
         self._total_clients_evicted: int = 0
 
-    async def connect(self, ws: WebSocket) -> None:
-        """Accept a new WebSocket connection and register it."""
+    async def connect(self, ws: WebSocket) -> bool:
+        """Accept a new WebSocket connection unless the client cap is reached.
+
+        Returns True when accepted, False when refused with close code 1013.
+        """
+        if self.connection_count >= settings.max_websocket_connections:
+            logger.warning(
+                f"WebSocket connection refused: limit {settings.max_websocket_connections} reached"
+            )
+            try:
+                await ws.close(code=1013)
+            except Exception as e:
+                logger.debug(f"Closing refused WebSocket failed: {e}")
+            return False
+
         await ws.accept()
         self.active_connections.add(ws)
         logger.info(
             f"WebSocket connected. Total: {self.connection_count}"
         )
+        return True
 
     def disconnect(self, ws: WebSocket) -> None:
         """Remove a connection (called on WebSocketDisconnect exception)."""
@@ -116,10 +136,14 @@ class WebSocketManager:
                 # Connection closed, broken pipe, etc.
                 return ws
 
-        results = await asyncio.gather(
-            *(_safe_send(ws) for ws in connections),
-            return_exceptions=False,
-        )
+        started = time.perf_counter()
+        try:
+            results = await asyncio.gather(
+                *(_safe_send(ws) for ws in connections),
+                return_exceptions=False,
+            )
+        finally:
+            websocket_broadcast_seconds.observe(time.perf_counter() - started)
 
         # Evict dead / timed-out connections
         dead = {ws for ws in results if ws is not None}
@@ -132,6 +156,7 @@ class WebSocketManager:
             )
 
         self._total_messages_sent += 1
+        websocket_messages_sent_total.inc()
 
     # ── Public Broadcast Methods ───────────────────────────────────────
 
