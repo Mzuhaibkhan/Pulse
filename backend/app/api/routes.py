@@ -5,8 +5,10 @@ Endpoints for health monitoring, pipeline management, historical data queries,
 Prometheus metrics export (Phase 3.1), and dead-letter inspection (Phase 4.4).
 """
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response
-from typing import List, Dict, Any
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response, status
+from fastapi.responses import JSONResponse
+from typing import Dict, List
+from app.config import APP_VERSION
 from app.control.registry import pipeline_registry
 from app.storage.timescale import timescale_writer
 from app.storage.audit import audit_logger
@@ -22,7 +24,8 @@ ws_router = APIRouter()
 
 @ws_router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    await ws_manager.connect(websocket)
+    if not await ws_manager.connect(websocket):
+        return
     try:
         while True:
             # We don't expect messages from clients, but we need to keep
@@ -33,26 +36,51 @@ async def websocket_endpoint(websocket: WebSocket):
 
 
 @router.get("/health")
-async def health_check() -> Dict[str, Any]:
-    """System health with component status."""
+async def health_check() -> JSONResponse:
+    """System health with component status (HTTP 503 when any dependency is down)."""
+    from app.ingestion.dead_letter import dead_letter_queue
     from app.ingestion.subscriber import redis_subscriber
+    from app.ml.classifier import classifier
     from app.storage.database import db
 
     db_ok = await db.health_check()
     sub_ok = await redis_subscriber.health_check()
     cd_ok = await cooldown_manager.health_check()
+    dlq_ok = await dead_letter_queue.health_check()
+    model_loaded = classifier.is_loaded()
 
-    all_ok = db_ok and sub_ok and cd_ok
-    
-    return {
+    all_ok = db_ok and sub_ok and cd_ok and dlq_ok
+    payload = {
         "status": "healthy" if all_ok else "unhealthy",
         "components": {
             "database": "up" if db_ok else "down",
             "redis_subscriber": "up" if sub_ok else "down",
             "redis_cooldown": "up" if cd_ok else "down",
+            "dead_letter_queue": "up" if dlq_ok else "down",
+            "ml_model": "loaded" if model_loaded else "fallback",
         },
-        "version": "1.0.0"
+        "version": APP_VERSION,
     }
+    return JSONResponse(
+        status_code=(
+            status.HTTP_200_OK
+            if all_ok
+            else status.HTTP_503_SERVICE_UNAVAILABLE
+        ),
+        content=payload,
+    )
+
+
+@router.get("/health/live")
+async def liveness_check() -> Dict[str, str]:
+    """Liveness probe — always returns HTTP 200 while the process is up."""
+    return {"status": "alive", "version": APP_VERSION}
+
+
+@router.get("/health/ready")
+async def readiness_check() -> JSONResponse:
+    """Readiness probe — shares the full dependency checks of /api/health."""
+    return await health_check()
 
 
 @router.get("/pipelines", response_model=List[PipelineConfig])
