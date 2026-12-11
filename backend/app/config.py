@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
     log_level: str = "info"
+    log_format: str = "json"
+    # "json" renders structured JSON via orjson; "console" renders colored
+    # human-readable output for local development.
     cors_origins: List[str] = ["http://localhost:3000"]
     max_websocket_connections: int = 50
     # Cap concurrent dashboard WebSocket clients; extra handshakes close
