@@ -52,8 +52,8 @@ from app.config import settings
 # ── Structured logging setup (Phase 3.2) ─────────────────────────────────────
 # Must be called BEFORE any module uses get_logger().
 configure_logging(
-    log_level=getattr(settings, 'log_level', 'INFO'),
-    json_logs=True,  # Set to False for pretty console output during local dev
+    log_level=getattr(settings, "log_level", "INFO"),
+    json_logs=settings.log_format.lower() != "console",
 )
 logger = get_logger("pulse.main")
 
