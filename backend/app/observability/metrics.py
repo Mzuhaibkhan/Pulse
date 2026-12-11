@@ -197,14 +197,25 @@ def update_gauges(
         circuit_state_code:  DB write circuit breaker state (0, 1 or 2).
         circuit_component:   Circuit breaker label value.
     """
+    active_labels: set[tuple[str, str]] = set()
     for key, fill_level in buffer_status.items():
         parts = key.split(":", 1)
         if len(parts) == 2:
             pipeline_id, container_id = parts
+            active_labels.add((pipeline_id, container_id))
             feature_buffer_size.labels(
                 pipeline_id=pipeline_id,
                 container_id=container_id,
             ).set(fill_level)
+
+    # Remove labelsets for containers no longer present in buffer_status so
+    # stopped/restarted containers do not leak stale series forever.
+    existing_labels = set(getattr(feature_buffer_size, "_metrics", {}).keys())
+    for label_pair in existing_labels - active_labels:
+        try:
+            feature_buffer_size.remove(*label_pair)
+        except KeyError:
+            pass
 
     websocket_connections.set(ws_connection_count)
     db_buffer_pending.set(db_pending)
