@@ -68,65 +68,89 @@ def _orjson_renderer(logger: Any, method_name: str, event_dict: MutableMapping[s
     orjson is 5–10× faster than stdlib json and handles datetime/UUID natively.
     Returns a UTF-8 string (structlog passes this to the underlying handler).
     """
-    return orjson.dumps(event_dict).decode("utf-8")
+    return orjson.dumps(event_dict, default=str).decode("utf-8")
 
 
 # ── Configuration ──────────────────────────────────────────────────────────────
 
-def configure_logging(log_level: str = "INFO", json_logs: bool = True) -> None:
+_configured = False
+
+
+def configure_logging(
+    log_level: str = "INFO",
+    json_logs: bool | None = None,
+) -> None:
     """Configure structured JSON logging for the entire application.
 
-    Call ONCE during FastAPI lifespan startup. Must be called before any
-    module calls get_logger() or logging.getLogger().
+    Call ONCE during FastAPI lifespan startup. Subsequent calls are no-ops.
+    Must be called before any module calls get_logger() or logging.getLogger().
 
     Args:
         log_level:  Minimum log level: DEBUG | INFO | WARNING | ERROR | CRITICAL
-        json_logs:  True = JSON output (production/docker), False = pretty dev output
+        json_logs:  True = JSON output (production/docker), False = pretty dev output.
+                    When None, reads settings.log_format ("json" vs "console").
     """
+    global _configured
+    if _configured:
+        return
+
+    if json_logs is None:
+        from app.config import settings
+
+        json_logs = settings.log_format.lower() != "console"
+
     level = getattr(logging, log_level.upper(), logging.INFO)
 
-    # Configure stdlib logging to send everything through structlog
+    shared_processors: list[Processor] = [
+        # Adds log_level field
+        structlog.stdlib.add_log_level,
+        # Adds logger field from bound logger name / stdlib LogRecord name
+        structlog.stdlib.add_logger_name,
+        # Adds timestamp in ISO 8601 UTC format
+        structlog.processors.TimeStamper(fmt="iso", utc=True),
+        # Merges any extra context bound via bind_ctx() or bind_contextvars()
+        structlog.contextvars.merge_contextvars,
+        # Formats exceptions into the JSON payload
+        structlog.processors.format_exc_info,
+    ]
+
+    renderer: Processor = (
+        _orjson_renderer
+        if json_logs
+        else structlog.dev.ConsoleRenderer(colors=True)
+    )
+
+    formatter = structlog.stdlib.ProcessorFormatter(
+        foreign_pre_chain=shared_processors,
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            renderer,
+        ],
+    )
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(formatter)
+
+    # Force-replace any pre-installed root handlers (e.g. uvicorn defaults) so
+    # both stdlib logging.getLogger() and structlog flow through ProcessorFormatter.
     logging.basicConfig(
-        format="%(message)s",
-        stream=sys.stdout,
         level=level,
+        handlers=[handler],
+        force=True,
     )
 
     # Silence noisy third-party loggers
     for noisy in ("uvicorn.access", "sqlalchemy.engine", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
-    shared_processors: list[Processor] = [
-        # Adds log_level field
-        structlog.stdlib.add_log_level,
-        # Adds logger field from bound logger name
-        structlog.stdlib.add_logger_name,
-        # Adds timestamp in ISO 8601 UTC format
-        structlog.processors.TimeStamper(fmt="iso", utc=True),
-        # Merges any extra context bound via bind_ctx()
-        structlog.contextvars.merge_contextvars,
-        # Formats exceptions into the JSON payload
-        structlog.processors.format_exc_info,
-    ]
-
-    processors: list[Processor]
-    if json_logs:
-        processors = shared_processors + [
-            # Final renderer: orjson → JSON string
-            _orjson_renderer,
-        ]
-    else:
-        # Human-readable console output for local development
-        processors = shared_processors + [
-            structlog.dev.ConsoleRenderer(colors=True),
-        ]
-
     structlog.configure(
-        processors=processors,
+        processors=shared_processors
+        + [structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
         wrapper_class=structlog.make_filtering_bound_logger(level),
         logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=True,
     )
+    _configured = True
 
 
 # ── Public API ─────────────────────────────────────────────────────────────────
