@@ -129,7 +129,6 @@ class FeatureEngine:
 
     def __init__(self) -> None:
         self._buffers: Dict[IsolationKey, NumpyRingBuffer] = {}
-        self._container_names: Dict[IsolationKey, str] = {}
         self._total_computed: int = 0
         self._total_warmup_skips: int = 0
 
@@ -140,7 +139,6 @@ class FeatureEngine:
         feature computation fails.
         """
         key: IsolationKey = (payload.pipeline_id, payload.container_id)
-        self._container_names[key] = payload.container_name
 
         try:
             current_ts = _to_epoch(payload.timestamp)
@@ -270,10 +268,8 @@ class FeatureEngine:
         """Clear buffer(s) for a container, or all containers if key is None."""
         if key:
             self._buffers.pop(key, None)
-            self._container_names.pop(key, None)
         else:
             self._buffers.clear()
-            self._container_names.clear()
 
 
 # Singleton instance
