@@ -68,22 +68,17 @@ class Settings(BaseSettings):
     # Trailing newlines are stripped, matching `$(cat ...)` on the server side.
 
     # ── Database ──
-    # REQUIRED — no insecure defaults. Supply both via environment variables
-    # or a .env file, for example:
+    # DATABASE_URL is REQUIRED — no insecure default. Supply via environment
+    # variables or a .env file, for example:
     #   DATABASE_URL=postgresql+asyncpg://pulse:<strong-password>@localhost:5432/pulse_db
-    #   DATABASE_URL_SYNC=postgresql://pulse:<strong-password>@localhost:5432/pulse_db
-    # Settings() raises a ValidationError if either is absent. That is
-    # intentional: fail fast rather than silently connect with a well-known
-    # credential baked into the source tree.
+    # Settings() raises a ValidationError if absent: fail fast rather than
+    # silently connect with a well-known credential baked into the source tree.
+    # DATABASE_URL_SYNC is optional (sync tools only); validated if provided.
     database_url: str
-    database_url_sync: str
+    database_url_sync: Optional[str] = None
 
     # ── ML Model ──
     model_path: str = "app/ml/models/devops_rf_model.pkl"
-    prediction_confidence_threshold: float = 0.7
-    # Predictions below this confidence are logged but not acted upon.
-    # Range: 0.0–1.0. At 0.7, the model must be ≥70% confident
-    # before triggering autonomous remediation.
 
     # ── Control Loop ──
     cooldown_ttl_seconds: int = 300
@@ -111,12 +106,6 @@ class Settings(BaseSettings):
     # Cap concurrent dashboard WebSocket clients; extra handshakes close
     # with 1013 (Try Again Later) so slow fan-outs cannot exhaust memory.
 
-    # ── Feature Engineering ──
-    poll_interval_sec: int = 3
-    feature_warmup_samples: int = 12
-    # Samples required before computing rolling-window features.
-    # 12 samples × 3 seconds = 36-second warm-up period.
-
     # ── Ingestion ──
     processing_queue_size: int = 1000
     # Max metrics waiting per processing shard. A full shard stops the
@@ -140,15 +129,10 @@ class Settings(BaseSettings):
     batch_insert_flush_interval_sec: float = 1.0
     # Max seconds to hold buffered rows even if batch_insert_size not reached.
 
-    # ── Data Retention ──
-    data_retention_days: int = 30
-    # TimescaleDB chunks older than this are automatically dropped.
-    # Set to 0 to disable retention policy.
-
     # ── Validators ──
     @field_validator("database_url", "database_url_sync")
     @classmethod
-    def _reject_insecure_db_password(cls, value: str) -> str:
+    def _reject_insecure_db_password(cls, value: Optional[str]) -> Optional[str]:
         """Refuse connection URLs carrying a well-known or empty password.
 
         Parses the password component out of the URL and rejects it when it is
@@ -156,6 +140,8 @@ class Settings(BaseSettings):
         hardcoded credential (or any other default) from being reintroduced
         through an environment variable or .env file.
         """
+        if value is None:
+            return None
         password = urlparse(value).password or ""
         if password.lower() in INSECURE_DB_PASSWORDS:
             raise ValueError(
